@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<databaseChangeLog xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog
+                   https://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-latest.xsd">
+
+    <changeSet id="20261201-1" author="rso-auctions">
+        <comment>Read model of auctions for lists; filled by projections from the auction events</comment>
+        <createTable tableName="auction_summaries">
+            <column name="id" type="uuid">
+                <constraints primaryKey="true" nullable="false"/>
+            </column>
+            <column name="item_id" type="uuid">
+                <constraints nullable="false"/>
+            </column>
+            <column name="title" type="varchar(200)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="status" type="varchar(16)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="current_price" type="numeric(12,2)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="currency" type="varchar(3)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="ends_at" type="timestamp with time zone">
+                <constraints nullable="false"/>
+            </column>
+            <!-- Aggregate version of the last event the projection applied to this row. -->
+            <column name="last_event_version" type="bigint">
+                <constraints nullable="false"/>
+            </column>
+            <column name="updated_at" type="timestamp with time zone">
+                <constraints nullable="false"/>
+            </column>
+        </createTable>
+        <sql>
+            alter table auction_summaries add constraint ck_auction_summaries_status
+                check (status in ('SCHEDULED', 'ACTIVE', 'ENDED', 'CANCELLED'));
+            alter table auction_summaries add constraint ck_auction_summaries_currency
+                check (currency ~ '^[A-Z]{3}$');
+        </sql>
+        <createIndex tableName="auction_summaries" indexName="ix_auction_summaries_status_ends_at">
+            <column name="status"/>
+            <column name="ends_at"/>
+        </createIndex>
+    </changeSet>
+</databaseChangeLog>
