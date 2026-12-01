@@ -1,0 +1,63 @@
+# Defaults shared by all environments. values-dev.yaml and values-prod.yaml override what differs.
+
+replicaCount: 1
+
+image:
+  repository: ghcr.io/rso-auctions/auction-service
+  # Required. CD sets it to the commit SHA of the built image; there is no "latest" fallback.
+  tag: ""
+  pullPolicy: IfNotPresent
+
+# Only needed if the GHCR package is private, e.g. [{name: ghcr-pull}].
+imagePullSecrets: []
+
+service:
+  type: ClusterIP
+  port: 8080
+
+# Application configuration, rendered into a ConfigMap and passed to the container as environment variables.
+# Quarkus maps them to properties (RSO_TENANTS_IDS -> rso.tenants.ids).
+config:
+  # Comma-separated tenant ids. Required: the service does not start without them.
+  tenants: ""
+  datasource:
+    jdbcUrl: ""
+    username: auction
+  # Root log level, and the level of this service's own packages (si.fri.rso).
+  logLevel: INFO
+  appLogLevel: INFO
+
+# The database password is read from an existing Secret; the chart never stores it.
+databaseSecret:
+  name: auction-db
+  passwordKey: password
+
+jvm:
+  # Share of the container memory limit the heap may use (image default is 80). The rest is left for
+  # metaspace, code cache, threads and Netty buffers.
+  maxMemRatio: 50
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 256Mi
+  limits:
+    memory: 512Mi
+
+probes:
+  # The JVM plus Liquibase migrations of all tenant schemas can take a while on a small node.
+  startup:
+    failureThreshold: 30
+    periodSeconds: 5
+    timeoutSeconds: 3
+  liveness:
+    periodSeconds: 10
+    failureThreshold: 3
+    timeoutSeconds: 3
+  readiness:
+    periodSeconds: 10
+    failureThreshold: 3
+    timeoutSeconds: 3
+
+# Seconds a terminating pod keeps serving, so the endpoint is removed from the Service before it stops.
+preStopSleepSeconds: 5

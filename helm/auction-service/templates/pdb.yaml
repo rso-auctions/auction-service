@@ -1,0 +1,14 @@
+{{- if gt (int .Values.replicaCount) 1 }}
+# Voluntary disruptions (node drains during AKS upgrades) may take down at most one replica at a time.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "auction-service.fullname" . }}
+  labels:
+    {{- include "auction-service.labels" . | nindent 4 }}
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      {{- include "auction-service.selectorLabels" . | nindent 6 }}
+{{- end }}

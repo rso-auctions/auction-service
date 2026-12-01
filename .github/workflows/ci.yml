@@ -1,0 +1,230 @@
+# Continuous integration: build and run all tests on every push to dev/main and on pull requests into them.
+# Tests use Quarkus Dev Services, which start PostgreSQL in Docker (available on GitHub-hosted Ubuntu runners).
+# After a green build on dev or main (not on pull requests), the tested application is packed into a container image
+# and pushed to GitHub Container Registry. On main the image is then deployed to the AKS cluster (continuous delivery).
+name: CI
+
+on:
+  push:
+    branches: [dev, main]
+  pull_request:
+    branches: [dev, main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  IMAGE: ghcr.io/${{ github.repository }}
+  AKS_RESOURCE_GROUP: rso-rg
+  AKS_CLUSTER: rso-cluster
+  K8S_NAMESPACE: rso
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  # A newer push supersedes an older run, except on main, where a run must never stop halfway (it deploys). There,
+  # deployments run one at a time; a newer run waits, and replaces an older one that is still waiting.
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  build:
+    name: Build and test
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "25"
+          cache: maven
+
+      - name: Build and test
+        run: ./mvnw -B -ntp verify
+
+      # The image job packs exactly these tested bytes instead of building the application a second time.
+      - name: Upload application
+        if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main')
+        uses: actions/upload-artifact@v7
+        with:
+          name: quarkus-app
+          path: target/quarkus-app/
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Upload test reports
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-reports
+          path: |
+            target/surefire-reports/
+            target/failsafe-reports/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  image:
+    name: Build and push image
+    needs: build
+    # Only dev and main publish images, also when the workflow is started by hand.
+    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write # push to ghcr.io with GITHUB_TOKEN, no personal access token needed
+    # For the deploy job: it deploys image:tag, pinned by digest if needed, without rebuilding the names.
+    outputs:
+      image: ${{ env.IMAGE }}
+      tag: ${{ github.sha }}
+      digest: ${{ steps.build.outputs.digest }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Download application
+        uses: actions/download-artifact@v8
+        with:
+          name: quarkus-app
+          path: target/quarkus-app
+
+      - uses: docker/setup-buildx-action@v4
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Tags: the full commit SHA (immutable, what Helm deploys) and, on main only, latest.
+      # Labels include org.opencontainers.image.source, which links the package to this repository.
+      - name: Image metadata
+        id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ${{ env.IMAGE }}
+          tags: |
+            type=sha,format=long,prefix=
+            type=raw,value=latest,enable=${{ github.ref == 'refs/heads/main' }}
+
+      - name: Build and push
+        id: build
+        uses: docker/build-push-action@v7
+        with:
+          context: . # local checkout plus the downloaded application, not the Git context
+          file: src/main/docker/Dockerfile.jvm
+          platforms: linux/amd64 # AKS nodes are x86_64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          annotations: ${{ steps.meta.outputs.annotations }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Summary
+        env:
+          TAGS: ${{ steps.meta.outputs.tags }}
+        run: |
+          {
+            echo "### Image pushed"
+            echo '```'
+            echo "$TAGS"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  deploy:
+    name: Deploy to AKS
+    needs: image
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    # Must exceed Helm's worst case: the upgrade wait plus the rollback wait (2 x --timeout) plus setup, otherwise the
+    # runner is killed mid-rollback and the release stays locked (pending-rollback).
+    timeout-minutes: 25
+    # The Azure federated credential trusts only tokens of this environment (subject ...:environment:prod).
+    environment: prod
+    permissions:
+      contents: read
+      id-token: write # GitHub OIDC token for the Azure login, no stored Azure secret
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      # Managed identity github-deployer (AKS Cluster User Role on rso-cluster); ids are organization variables.
+      - name: Azure login (OIDC)
+        uses: azure/login@v3
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      # The cluster is stopped most of the time to save credits. Then the deployment is skipped with a warning
+      # (the job stays green); after starting the cluster, run this workflow on main by hand.
+      - name: Check that the cluster is running
+        id: cluster
+        run: |
+          # A failing az call (e.g. missing permission) fails the step instead of looking like a stopped cluster.
+          state=$(az aks show -g "$AKS_RESOURCE_GROUP" -n "$AKS_CLUSTER" \
+            --query "join(' ', [powerState.code, provisioningState])" -o tsv)
+          read -r power provisioning <<< "$state"
+          if [ "$power" = "Running" ] && [ "$provisioning" = "Succeeded" ]; then
+            echo "running=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning title=Deployment skipped::Cluster $AKS_CLUSTER is $power ($provisioning). Start it and run the CI workflow on main again."
+            echo "running=false" >> "$GITHUB_OUTPUT"
+            echo "### Deployment skipped: cluster is $power ($provisioning)" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Get cluster credentials
+        if: steps.cluster.outputs.running == 'true'
+        run: az aks get-credentials -g "$AKS_RESOURCE_GROUP" -n "$AKS_CLUSTER" --overwrite-existing
+
+      # Same Helm major version as locally: Helm 4 applies server-side, mixing it with Helm 3 is risky.
+      - uses: azure/setup-helm@v5
+        if: steps.cluster.outputs.running == 'true'
+        with:
+          version: v4.3.1
+
+      # The database and its Secret come from the platform repository; fail with a clear message if missing.
+      - name: Check prerequisites
+        if: steps.cluster.outputs.running == 'true'
+        run: |
+          if ! err=$(kubectl get secret auction-db -n "$K8S_NAMESPACE" 2>&1 > /dev/null); then
+            if grep -q NotFound <<< "$err"; then
+              echo "::error title=Missing database::Secret auction-db not found in namespace $K8S_NAMESPACE. Install auction-db from the platform repository first."
+            else
+              echo "::error title=Cluster not reachable::$err"
+            fi
+            exit 1
+          fi
+
+      # Rolls back to the previous release if the new pods do not become ready in time. A rollout is two pods one
+      # after the other, each at most ~150 s of startup probe plus the image pull, so 6 minutes is plenty.
+      - name: Helm upgrade
+        if: steps.cluster.outputs.running == 'true'
+        env:
+          TAG: ${{ needs.image.outputs.tag }}
+        run: |
+          helm upgrade --install auction-service helm/auction-service \
+            -f helm/auction-service/values-prod.yaml \
+            -n "$K8S_NAMESPACE" \
+            --set-string image.tag="$TAG" \
+            --rollback-on-failure --wait --timeout 6m --history-max 5
+
+      - name: Summary
+        if: steps.cluster.outputs.running == 'true'
+        env:
+          TAG: ${{ needs.image.outputs.tag }}
+        run: |
+          {
+            echo "### Deployed auction-service to $AKS_CLUSTER"
+            echo "Image tag: \`$TAG\`"
+            echo '```'
+            kubectl get deploy,pods -n "$K8S_NAMESPACE" -l app.kubernetes.io/instance=auction-service
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

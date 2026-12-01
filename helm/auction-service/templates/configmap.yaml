@@ -1,0 +1,15 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "auction-service.fullname" . }}
+  labels:
+    {{- include "auction-service.labels" . | nindent 4 }}
+data:
+  RSO_TENANTS_IDS: {{ required "config.tenants is required" .Values.config.tenants | quote }}
+  QUARKUS_DATASOURCE_JDBC_URL: {{ required "config.datasource.jdbcUrl is required" .Values.config.datasource.jdbcUrl | quote }}
+  QUARKUS_DATASOURCE_USERNAME: {{ .Values.config.datasource.username | quote }}
+  QUARKUS_LOG_LEVEL: {{ .Values.config.logLevel | quote }}
+  # quarkus.log.category."si.fri.rso".level
+  QUARKUS_LOG_CATEGORY__SI_FRI_RSO__LEVEL: {{ .Values.config.appLogLevel | quote }}
+  # Read by the image's run-java.sh, sets -XX:MaxRAMPercentage.
+  JAVA_MAX_MEM_RATIO: {{ .Values.jvm.maxMemRatio | quote }}

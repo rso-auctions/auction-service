@@ -1,0 +1,18 @@
+# Production environment: AKS cluster, image from GHCR.
+
+replicaCount: 2
+
+image:
+  pullPolicy: IfNotPresent
+
+config:
+  tenants: avto,tech
+  datasource:
+    jdbcUrl: jdbc:postgresql://auction-db:5432/auction
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 320Mi
+  limits:
+    memory: 512Mi
