@@ -23,6 +23,13 @@ config:
   datasource:
     jdbcUrl: ""
     username: auction
+  # catalog-service gRPC. Stork resolves the headless Service (one DNS record per ready pod) and spreads the calls
+  # over the pods; the normal Service would pin the HTTP/2 connection to one pod. The ConfigMap turns the Service
+  # name into <service>.<release namespace>.svc.<clusterDomain>: Stork's DNS client ignores search domains.
+  catalog:
+    grpcService: catalog-service-headless
+    grpcPort: 9000
+    clusterDomain: cluster.local
   # Root log level, and the level of this service's own packages (si.fri.rso).
   logLevel: INFO
   appLogLevel: INFO

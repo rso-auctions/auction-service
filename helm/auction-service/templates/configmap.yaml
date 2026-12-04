@@ -8,6 +8,9 @@ data:
   RSO_TENANTS_IDS: {{ required "config.tenants is required" .Values.config.tenants | quote }}
   QUARKUS_DATASOURCE_JDBC_URL: {{ required "config.datasource.jdbcUrl is required" .Values.config.datasource.jdbcUrl | quote }}
   QUARKUS_DATASOURCE_USERNAME: {{ .Values.config.datasource.username | quote }}
+  # quarkus.stork.catalog-service.service-discovery.hostname / .port; a fully qualified name (see values.yaml)
+  QUARKUS_STORK_CATALOG_SERVICE_SERVICE_DISCOVERY_HOSTNAME: {{ printf "%s.%s.svc.%s" .Values.config.catalog.grpcService .Release.Namespace .Values.config.catalog.clusterDomain | quote }}
+  QUARKUS_STORK_CATALOG_SERVICE_SERVICE_DISCOVERY_PORT: {{ .Values.config.catalog.grpcPort | quote }}
   QUARKUS_LOG_LEVEL: {{ .Values.config.logLevel | quote }}
   # quarkus.log.category."si.fri.rso".level
   QUARKUS_LOG_CATEGORY__SI_FRI_RSO__LEVEL: {{ .Values.config.appLogLevel | quote }}

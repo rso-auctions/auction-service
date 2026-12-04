@@ -10,6 +10,7 @@
 
     <properties>
         <compiler-plugin.version>3.15.0</compiler-plugin.version>
+        <contracts.version>0.1.0</contracts.version>
         <mapstruct.version>1.6.3</mapstruct.version>
         <maven.compiler.release>25</maven.compiler.release>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
@@ -20,6 +21,18 @@
         <skipITs>true</skipITs>
         <surefire-plugin.version>3.5.6</surefire-plugin.version>
     </properties>
+
+    <!-- GitHub Packages of rso-auctions/contracts. Needs a token even for reading: see .mvn/settings.xml. The remote
+         repository filter (.mvn/rrf) asks it only for si.fri.rso.auctions, everything else comes from Maven Central. -->
+    <repositories>
+        <repository>
+            <id>github-rso-auctions</id>
+            <url>https://maven.pkg.github.com/rso-auctions/contracts</url>
+            <snapshots>
+                <enabled>false</enabled>
+            </snapshots>
+        </repository>
+    </repositories>
 
     <dependencyManagement>
         <dependencies>
@@ -71,9 +84,39 @@
             <artifactId>quarkus-liquibase</artifactId>
         </dependency>
         <dependency>
+            <groupId>io.quarkus</groupId>
+            <artifactId>quarkus-grpc</artifactId>
+        </dependency>
+        <!-- Client-side discovery and load balancing for the catalog-service gRPC client: Stork resolves the headless
+             Service through DNS and spreads calls over the pods. -->
+        <dependency>
+            <groupId>io.quarkus</groupId>
+            <artifactId>quarkus-smallrye-stork</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>io.smallrye.stork</groupId>
+            <artifactId>stork-service-discovery-dns</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>io.quarkus</groupId>
+            <artifactId>quarkus-smallrye-fault-tolerance</artifactId>
+        </dependency>
+        <!-- Shared .proto files; quarkus-grpc generates the stubs from them (scan-for-proto). -->
+        <dependency>
+            <groupId>si.fri.rso.auctions</groupId>
+            <artifactId>contracts</artifactId>
+            <version>${contracts.version}</version>
+        </dependency>
+        <dependency>
             <groupId>org.mapstruct</groupId>
             <artifactId>mapstruct</artifactId>
             <version>${mapstruct.version}</version>
+        </dependency>
+        <!-- Tests only: Stork with a fixed address list instead of DNS (CatalogClientStorkTest). -->
+        <dependency>
+            <groupId>io.smallrye.stork</groupId>
+            <artifactId>stork-service-discovery-static-list</artifactId>
+            <scope>test</scope>
         </dependency>
         <dependency>
             <groupId>io.quarkus</groupId>

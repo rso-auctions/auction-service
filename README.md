@@ -5,19 +5,29 @@ bidding with proxy bids and soft close, hidden reserve prices and live prices fo
 stored as events (event sourcing) and read through separate read models (CQRS). It asks catalog-service for item
 data over gRPC and exchanges NATS JetStream events with it.
 
-> Status: walking skeleton. The auction list is read from its PostgreSQL read model; event sourcing, bidding, gRPC
-> and NATS come next.
+> Status: walking skeleton. The auction list is read from its PostgreSQL read model, and the gRPC client of
+> catalog-service is ready for scheduling auctions; event sourcing, bidding and NATS come next.
 
 ## Tech stack
 
 - Java 25, Quarkus 3.40 (LTS)
 - PostgreSQL, Liquibase migrations, Hibernate ORM with Panache, MapStruct
+- gRPC client with SmallRye Stork (client-side load balancing) and SmallRye Fault Tolerance
 - Maven (wrapper included)
 
 ## Requirements
 
 - JDK 25
 - Docker: in dev and test mode Quarkus Dev Services starts PostgreSQL automatically
+- A GitHub token in `GITHUB_TOKEN` for the `contracts` artifact from GitHub Packages, which requires one even for
+  public packages. With the GitHub CLI (once: `gh auth refresh -h github.com -s read:packages`):
+
+  ```shell
+  export GITHUB_TOKEN=$(gh auth token)
+  ```
+
+  `.mvn/maven.config` makes Maven use [`.mvn/settings.xml`](.mvn/settings.xml) instead of `~/.m2/settings.xml`, and
+  a remote repository filter (`.mvn/rrf`) asks GitHub Packages only for `si.fri.rso.auctions` artifacts.
 
 ## Running locally
 
@@ -42,6 +52,49 @@ API requests (`/auction/api/...`) must name the tenant in the `X-Tenant-Id` head
 ```shell
 curl -H 'X-Tenant-Id: avto' http://localhost:8082/auction/api/v1/auctions
 ```
+
+## catalog-service client (gRPC)
+
+`CatalogClient` calls `rso.auctions.catalog.v1.CatalogService.GetItemForAuction` (contract in
+[contracts](https://github.com/rso-auctions/contracts/blob/main/src/main/proto/rso/auctions/catalog/v1/catalog_service.proto)):
+owner, title, category, status and thumbnail of an item, checked when an auction is scheduled. The stubs are
+generated from the `.proto` files in the `contracts` dependency. Every call carries the current tenant in the
+`x-tenant-id` metadata header, so it must run inside a request or `TenantScope`. The call blocks (blocking stub,
+waits between retries), so it must run on a worker thread, never on a Vert.x event loop.
+
+**Load balancing.** gRPC keeps one long-lived HTTP/2 connection; through the normal Kubernetes Service every call
+would go to the pod that connection happens to reach. The client therefore uses SmallRye Stork: it looks up the
+headless Service `catalog-service-headless` in DNS (one A record per ready catalog pod), connects to every pod and
+sends the calls to them in turn (round robin).
+
+- The name must be fully qualified (`catalog-service-headless.rso.svc.cluster.local`): Stork's DNS client sends it
+  to the DNS server as written and ignores the search domains in the pod's `resolv.conf`. The Helm chart builds it
+  from `config.catalog.grpcService`, the release namespace and `config.catalog.clusterDomain`.
+- The pod list is looked up again when a connection to a pod closes (the answer is cached for 10 s), not on a timer.
+  A rolling update of catalog-service closes the old connections, so the client follows. After a scale-out, the new
+  pods are found because catalog-service closes every connection after at most 60 s (`max-connection-age` on its
+  gRPC server), which makes the client look up the list again.
+
+**Fault tolerance** (SmallRye Fault Tolerance), from the inside out:
+
+| Mechanism | Setting | Why |
+| --- | --- | --- |
+| Deadline | 1 s per attempt (`rso.catalog.grpc.deadline`), sent to catalog-service | a slow answer must not hold a request thread; the server stops working on a call nobody waits for |
+| Circuit breaker `catalog` | opens when at least half of the last 10 attempts failed; after 10 s, 2 successful trial calls close it | a sick catalog-service gets no load, and callers fail at once instead of waiting |
+| Retry | 2 more attempts, 100 ms apart (±50 ms jitter), only for failures that may pass (`UNAVAILABLE`, deadline, `INTERNAL`, ...); no new attempt after 3 s | the call only reads, so repeating it is safe; a missing item is an answer and is not retried. A call takes at most about 3 s plus one deadline |
+| Fallback | every failure of catalog-service, including an open breaker, becomes `CatalogUnavailableException`, with the original failure as its cause | there is no safe substitute for current item data, so the fallback fails fast with one clear error (later a `503` for the user) instead of a default value |
+
+A missing item (`NOT_FOUND`) becomes `CatalogItemNotFoundException`. `INVALID_ARGUMENT` and other statuses that
+mean this service sent a wrong call become `IllegalStateException`. Neither is retried, and the breaker counts both
+as successes: catalog-service answered.
+Statuses added to the contract later map to `CatalogItemStatus.UNKNOWN`, which is never accepted for an auction.
+
+The settings of the annotations can be changed without rebuilding through MicroProfile config, e.g.
+`si.fri.rso.auctions.auction.clients.catalog.CatalogClient/getItemForAuction/CircuitBreaker/delay=30000`.
+
+In dev mode the client calls catalog-service in dev mode on `localhost:9000`. The tests run a fake catalog-service
+(`FakeCatalogGrpcService`) in the test application's own gRPC server; the production application has no gRPC
+server.
 
 ## Data model
 
@@ -78,7 +131,8 @@ startup.
 ```
 
 GitHub Actions ([`ci.yml`](.github/workflows/ci.yml)) runs the same `verify` on every push to `dev` and `main`
-and on pull requests into `dev` and `main`; it can also be started by hand.
+and on pull requests into `dev` and `main`; it can also be started by hand. It reads the `contracts` artifact with
+the workflow's own `GITHUB_TOKEN` (`packages: read`).
 
 ## Container image
 
@@ -112,7 +166,7 @@ The Helm chart is in [`helm/auction-service`](helm/auction-service). `values.yam
 | --- | --- |
 | Deployment | the service, with startup, liveness and readiness probes on `/auction/q/health/*`; replicas spread over nodes |
 | Service | `ClusterIP` on port 8080; with release name `auction-service` it is reachable in its namespace as `auction-service` |
-| ConfigMap | runtime configuration as environment variables (tenants, JDBC URL, user, log levels, JVM heap share) |
+| ConfigMap | runtime configuration as environment variables (tenants, JDBC URL, user, catalog-service gRPC host and port, log levels, JVM heap share) |
 | PodDisruptionBudget | only with more than one replica: a node drain takes down at most one replica at a time |
 
 `values.schema.json` validates the values (e.g. tenant ids follow the same rule as in the service), and
@@ -178,6 +232,9 @@ Build-time properties are fixed when the image is built; changing them needs a n
 | `quarkus.datasource.username` | Database user | none (Dev Services in dev/test) | runtime |
 | `quarkus.datasource.password` | Database password, from a Kubernetes Secret in the cluster | none (Dev Services in dev/test) | runtime |
 | `rso.tenants.ids` | Comma-separated tenant ids (`[a-z][a-z0-9_]{0,30}`), env `RSO_TENANTS_IDS` | none in prod, startup fails without it (`avto,tech` in dev/test) | runtime |
+| `quarkus.stork.catalog-service.service-discovery.hostname` | Fully qualified DNS name of the catalog pods (headless Service) | `catalog-service-headless.rso.svc.cluster.local` | runtime |
+| `quarkus.stork.catalog-service.service-discovery.port` | gRPC port of the catalog pods | `9000` | runtime |
+| `rso.catalog.grpc.deadline` | Deadline of one catalog call attempt | `1s` (`300ms` in tests) | runtime |
 | `quarkus.hibernate-orm.multitenant` | Multitenancy strategy | `SCHEMA` | build time |
 | `quarkus.http.root-path` | Path prefix of all endpoints, used by the gateway | `/auction` | build time |
 | `quarkus.datasource.db-kind` | Database type | `postgresql` | build time |
@@ -187,6 +244,7 @@ Build-time properties are fixed when the image is built; changing them needs a n
 ```
 src/main/java/si/fri/rso/auctions/auction
 ├── api            REST resources and SSE (inbound adapters), OpenAPI specs in api/specs
+├── clients        Clients of other services (outbound adapters): clients/catalog, gRPC
 ├── lib/dto        API data transfer objects
 ├── service        Business logic (interfaces + impl)
 ├── persistence    Read-model entities and repositories

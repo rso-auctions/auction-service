@@ -26,7 +26,7 @@
     },
     "config": {
       "type": "object",
-      "required": ["tenants", "datasource", "logLevel", "appLogLevel"],
+      "required": ["tenants", "datasource", "catalog", "logLevel", "appLogLevel"],
       "properties": {
         "tenants": {
           "description": "Comma-separated tenant ids, same rule as TenantsConfig in the service; empty only in the base values.",
@@ -39,6 +39,16 @@
           "properties": {
             "jdbcUrl": { "type": "string", "pattern": "^$|^jdbc:postgresql://" },
             "username": { "type": "string", "minLength": 1 }
+          }
+        },
+        "catalog": {
+          "description": "catalog-service gRPC: the headless Service (in the release namespace) whose DNS lists the catalog pods, their gRPC port and the cluster DNS domain.",
+          "type": "object",
+          "required": ["grpcService", "grpcPort", "clusterDomain"],
+          "properties": {
+            "grpcService": { "type": "string", "pattern": "^[a-z]([-a-z0-9]{0,61}[a-z0-9])?$" },
+            "grpcPort": { "type": "integer", "minimum": 1, "maximum": 65535 },
+            "clusterDomain": { "type": "string", "pattern": "^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$" }
           }
         },
         "logLevel": { "enum": ["TRACE", "DEBUG", "INFO", "WARN", "ERROR"] },

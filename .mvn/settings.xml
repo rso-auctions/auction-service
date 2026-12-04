@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Maven settings of this project (.mvn/maven.config points Maven at this file, so it replaces ~/.m2/settings.xml
+  and repositories configured there for other work are not used).
+
+  GitHub Packages accepts a token as the password, also for reading public packages. The token comes from the
+  environment: in GitHub Actions the workflow's GITHUB_TOKEN, locally `export GITHUB_TOKEN=$(gh auth token)`
+  (the gh login needs the read:packages scope). The username is not checked when a token is used.
+-->
+<settings xmlns="http://maven.apache.org/SETTINGS/1.2.0"
+          xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+          xsi:schemaLocation="http://maven.apache.org/SETTINGS/1.2.0 https://maven.apache.org/xsd/settings-1.2.0.xsd">
+    <servers>
+        <server>
+            <id>github-rso-auctions</id>
+            <username>rso-auctions</username>
+            <password>${env.GITHUB_TOKEN}</password>
+        </server>
+    </servers>
+</settings>

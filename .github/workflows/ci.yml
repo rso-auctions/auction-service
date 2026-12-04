@@ -31,6 +31,9 @@ jobs:
     name: Build and test
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: read # the contracts artifact from GitHub Packages (needs a token even though it is public)
     steps:
       - uses: actions/checkout@v7
         with:
@@ -43,6 +46,8 @@ jobs:
           cache: maven
 
       - name: Build and test
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }} # read by .mvn/settings.xml
         run: ./mvnw -B -ntp verify
 
       # The image job packs exactly these tested bytes instead of building the application a second time.
