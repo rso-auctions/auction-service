@@ -62,7 +62,7 @@ public class TenantSchemaMigrator {
 
   private void migrate(String schema) throws SQLException, LiquibaseException {
     LOG.infof("Migrating schema %s", schema);
-    // The schema name is safe to concatenate: TenantsConfig restricts tenant ids to [a-z][a-z0-9_]{0,30}.
+    // The schema name is safe to concatenate: TenantsConfig restricts tenant ids to [a-z]([a-z0-9_]{0,29}[a-z0-9])?.
     try (Connection connection = dataSource.getConnection();
         Statement statement = connection.createStatement()) {
       statement.execute("CREATE SCHEMA IF NOT EXISTS " + schema);

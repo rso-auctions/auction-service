@@ -231,7 +231,7 @@ Build-time properties are fixed when the image is built; changing them needs a n
 | `quarkus.datasource.jdbc.url` | PostgreSQL JDBC URL | none (Dev Services in dev/test) | runtime |
 | `quarkus.datasource.username` | Database user | none (Dev Services in dev/test) | runtime |
 | `quarkus.datasource.password` | Database password, from a Kubernetes Secret in the cluster | none (Dev Services in dev/test) | runtime |
-| `rso.tenants.ids` | Comma-separated tenant ids (`[a-z][a-z0-9_]{0,30}`), env `RSO_TENANTS_IDS` | none in prod, startup fails without it (`avto,tech` in dev/test) | runtime |
+| `rso.tenants.ids` | Comma-separated tenant ids (`[a-z]([a-z0-9_]{0,29}[a-z0-9])?`: lower-case letters, digits and `_`, not at the end), env `RSO_TENANTS_IDS` | none in prod, startup fails without it (`avto,tech` in dev/test) | runtime |
 | `quarkus.stork.catalog-service.service-discovery.hostname` | Fully qualified DNS name of the catalog pods (headless Service) | `catalog-service-headless.rso.svc.cluster.local` | runtime |
 | `quarkus.stork.catalog-service.service-discovery.port` | gRPC port of the catalog pods | `9000` | runtime |
 | `rso.catalog.grpc.deadline` | Deadline of one catalog call attempt | `1s` (`300ms` in tests) | runtime |
