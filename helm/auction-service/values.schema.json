@@ -78,7 +78,8 @@
         "oidc",
         "catalog",
         "logLevel",
-        "appLogLevel"
+        "appLogLevel",
+        "nats"
       ],
       "properties": {
         "tenants": {
@@ -164,6 +165,19 @@
             "WARN",
             "ERROR"
           ]
+        },
+        "nats": {
+          "type": "object",
+          "required": [
+            "url"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "url": {
+              "type": "string",
+              "pattern": "^nats://"
+            }
+          }
         }
       }
     },

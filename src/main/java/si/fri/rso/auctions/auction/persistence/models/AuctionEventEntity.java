@@ -11,7 +11,10 @@ import java.util.UUID;
 import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
 
-/** One stored event of an auction stream (table auction_events). Written once, never changed. */
+/**
+ * One stored event of an auction stream (table auction_events). Written once, never changed; only EventRelay sets
+ * the column published_at, which this entity does not map.
+ */
 @Entity
 @Table(name = "auction_events")
 public class AuctionEventEntity {

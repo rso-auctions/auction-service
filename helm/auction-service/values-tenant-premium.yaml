@@ -14,3 +14,6 @@ config:
   oidc:
     # Keycloak lives in rso; the short name keycloak only resolves inside that namespace.
     authServerUrl: http://keycloak.rso.svc.cluster.local:8080/auth/realms/rso-auctions
+  # NATS lives in rso as well; the premium events go to the same stream, under auction.premium.…
+  nats:
+    url: nats://nats.rso.svc.cluster.local:4222

@@ -89,9 +89,9 @@ decimals and are at least 1.00, in the platform's one currency (`EUR`).
 
 Nothing is reserved in catalog-service: the contract's `GetItemForAuction` only reads. Two requests for the same
 item close together both see it approved; the primary key of `open_auctions` lets exactly one of them write, the
-other gets `409 ITEM_ALREADY_IN_AUCTION` (a test sends two at once). catalog-service will mark the item
-`IN_AUCTION` when it receives the `AuctionScheduled` event over NATS, which comes in a later step; until then the
-catalog keeps showing it as approved.
+other gets `409 ITEM_ALREADY_IN_AUCTION` (a test sends two at once). catalog-service marks the item
+`IN_AUCTION` when it receives the `AuctionScheduled` event over NATS ([Events](#events-nats)), usually within a
+second.
 
 Error responses have the body `{"code": "…", "message": "…"}` with the same codes as catalog-service where the
 meaning is the same (`VALIDATION_FAILED`, `MALFORMED_REQUEST`, `TENANT_*`, `NOT_FOUND`).
@@ -139,11 +139,55 @@ In dev mode the client calls catalog-service in dev mode on `localhost:9000`. Th
 (`FakeCatalogGrpcService`) in the test application's own gRPC server; the production application has no gRPC
 server.
 
+## Events (NATS)
+
+Every stored event is published to NATS JetStream, stream `AUCTIONS`, subject `auction.<tenant>.<type>`; catalog-service
+consumes `AuctionScheduled` to mark the item `IN_AUCTION`.
+
+**Transactional outbox: the event log is the outbox.** An event is written in the same transaction as the change it
+describes, so it is never lost and never published for a change that was rolled back. Publishing waits neither for
+NATS nor in the user's request:
+[`EventRelay`](src/main/java/si/fri/rso/auctions/auction/messaging/EventRelay.java) runs every second
+(`rso.events.relay-interval`) and, per tenant, in one transaction:
+
+1. takes the tenant's relay lock (`pg_try_advisory_xact_lock`, held until the transaction ends): one replica at a
+   time publishes a tenant's events, oldest first, so the events of one auction never overtake each other; the other
+   replica skips that tenant until the next tick;
+2. reads the oldest events without `published_at` (at most `rso.events.batch-size`, 20);
+3. publishes each one and waits for JetStream's acknowledgement, with the event id as `Nats-Msg-Id`;
+4. sets `published_at` for those acknowledged; at the first failure it stops, and the rest waits for the next tick.
+   A failing tenant does not hold up the others.
+
+It looks for events without `published_at` rather than "after the last published position", because `position` is
+insert order, not commit order: an event committed late with a smaller position would be skipped.
+
+| Situation | What happens |
+| --- | --- |
+| NATS down or slow, also when the service starts | the service starts and serves its API (the connection opens in the background), the request still succeeds (`201`), the event waits in the log, a warning is logged once per outage; when NATS is back, the next tick publishes it (Docker Compose: published within a second, catalog updated after its consumer pulled again) |
+| crash after the publish, before `published_at` | the event is published again: JetStream drops a repeat with the same `Nats-Msg-Id` within its duplicate window (2 min), and consumers are idempotent for a later one |
+| events of two tenants | separate transactions per tenant, in each tenant's schema; one tenant's failure does not stop the others |
+| stream deleted | after the next failure the relay creates it again |
+
+**The stream belongs to auction-service** ([`AuctionStream`](src/main/java/si/fri/rso/auctions/auction/messaging/AuctionStream.java)):
+the relay creates it, or brings its configuration up to date, before it first publishes. Subjects `auction.>`, file
+storage, at most 7 days and 512 MiB with the oldest messages dropped first (the platform's rule: every stream is
+bounded, at most 1 GiB), one replica (one NATS server). The log in the database stays the source of truth; the stream
+only has to cover the time a consumer may be down. The premium copy publishes to the same stream under
+`auction.premium.…`.
+
+Messages carry the event as stored (the JSON payload) and the headers `Rso-Tenant`, `Rso-Event-Type`,
+`Rso-Schema-Version`. The payload includes the reserve price: NATS is internal only (no route from outside), but it
+has no authentication yet (platform README), so any pod could read it.
+
+Tests: [`EventRelayTest`](src/test/java/si/fri/rso/auctions/auction/messaging/EventRelayTest.java), against a real
+NATS with JetStream (Testcontainers): one message per event, with the tenant in the subject; a repeat after a
+"crash" is stored once; events of every tenant. The scheduler is off in tests, which call the relay directly.
+
 ## Data model
 
 | Table | Content |
 | --- | --- |
-| `auction_events` | The source of truth (event sourcing): an append-only log, one stream per auction (`stream_id` = auction id), versions 1, 2, … without gaps. Unique `(stream_id, version)`, so two writers of one auction conflict instead of both appending. `type` and `schema_version` say how to read the JSON `payload`; `event_id` lets consumers process each event once; `position` orders the events in insert order, not commit order, so the relay to NATS (the log is also the outbox; a later step) will mark what it has published instead of remembering only the last position. Today the only event is `AuctionScheduled`. |
+| `auction_events` | The source of truth (event sourcing): an append-only log, one stream per auction (`stream_id` = auction id), versions 1, 2, … without gaps. Unique `(stream_id, version)`, so two writers of one auction conflict instead of both appending. `type` and `schema_version` say how to read the JSON `payload`; `event_id` lets consumers process each event once; `position` orders the events in insert order, not commit order, so the relay to NATS (the log is also the outbox) marks what it has published (`published_at`) instead of remembering only the last position. Today the only event is `AuctionScheduled`. |
 | `open_auctions` | Items with a scheduled or running auction (primary key `item_id`): the rule "one open auction per item" on the write side, independent of any read model. The row goes when the auction ends or is cancelled. |
 | `auction_summaries` | Read model of auctions for lists: item, title, status, current price, currency, end time. Written in the same transaction as the event for now; once there are more events, a projection of the log fills it, and it can be rebuilt from the log. `last_event_version` is the aggregate version of the last applied event, so a projection skips events it has already applied. |
 
@@ -230,7 +274,7 @@ The Helm chart is in [`helm/auction-service`](helm/auction-service). `values.yam
 | --- | --- |
 | Deployment | the service, with startup, liveness and readiness probes on `/auction/q/health/*`; replicas spread over nodes |
 | Service | `ClusterIP` on port 8080; with release name `auction-service` it is reachable in its namespace as `auction-service` |
-| ConfigMap | runtime configuration as environment variables (tenants, JDBC URL, user, catalog-service gRPC host and port, log levels, JVM heap share) |
+| ConfigMap | runtime configuration as environment variables (tenants, JDBC URL, user, NATS URL, catalog-service gRPC host and port, log levels, JVM heap share) |
 | ConfigMap `-rules` | the rules file (`rules` in the values), mounted as a directory: changes without a restart ([Configuration](#configuration)) |
 | PodDisruptionBudget | only with more than one replica: a node drain takes down at most one replica at a time |
 
@@ -366,6 +410,9 @@ tenants:
 | `rso.rules.refresh` | How often the rules file is checked | `10s` | runtime |
 | `quarkus.log.category."si.fri.rso".level` | Log level of the application's own code | `INFO` (`DEBUG` in values-dev) | runtime; `logLevel` in the rules file, without a restart |
 | `quarkus.hibernate-orm.multitenant` | Multitenancy strategy | `SCHEMA` | build time |
+| `rso.nats.url` | NATS server, env `RSO_NATS_URL` | `nats://localhost:4222` (`nats://nats:4222` in the cluster, the full name `nats.rso.svc.cluster.local` from the premium namespace) | runtime |
+| `rso.events.relay-interval` | How often EventRelay looks for unpublished events | `1s` | runtime |
+| `rso.events.batch-size` | Events per transaction of the relay (20 × 2 s publish timeout stays inside the 60 s transaction timeout) | `20` | runtime |
 | `quarkus.http.root-path` | Path prefix of all endpoints, used by the gateway | `/auction` | build time |
 | `quarkus.datasource.db-kind` | Database type | `postgresql` | build time |
 
@@ -382,6 +429,7 @@ src/main/java/si/fri/rso/auctions/auction
 ├── service        Business logic (interfaces + impl): commands and queries
 ├── persistence    Event log, open auctions, read model: entities and repositories
 ├── mappers        Entity ↔ DTO mapping
+├── messaging      NATS JetStream: the stream AUCTIONS and the outbox relay
 ├── rules          Auction rules, feature flags and log level from the rules file, reloaded without a restart
 └── tenancy        Tenant resolution, schema per tenant, migrations per tenant
 src/main/resources  Configuration; Liquibase migrations in db/changelog

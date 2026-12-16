@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<databaseChangeLog xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog
+                   https://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-latest.xsd">
+    <!--
+        The event log is also the outbox: EventRelay publishes every event to NATS and then sets published_at. It
+        looks for events without published_at instead of "after the last published position", because position is
+        insert order, not commit order: an event committed late with a smaller position would be skipped. The partial
+        index keeps that lookup small however long the log grows. Events that existed before this change are
+        published once as well (consumers are idempotent).
+    -->
+    <changeSet id="20261217-1" author="rso-auctions">
+        <addColumn tableName="auction_events">
+            <column name="published_at" type="timestamp with time zone"/>
+        </addColumn>
+        <sql>
+            create index ix_auction_events_unpublished on auction_events (position) where published_at is null;
+        </sql>
+    </changeSet>
+</databaseChangeLog>

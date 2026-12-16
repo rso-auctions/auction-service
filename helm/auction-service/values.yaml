@@ -38,6 +38,9 @@ config:
     grpcService: catalog-service-headless
     grpcPort: 9000
     clusterDomain: cluster.local
+  # NATS JetStream: the service publishes its events to the stream AUCTIONS (EventRelay), which it creates itself.
+  nats:
+    url: nats://nats:4222
   # Root log level, and the level of this service's own packages (si.fri.rso).
   logLevel: INFO
   appLogLevel: INFO

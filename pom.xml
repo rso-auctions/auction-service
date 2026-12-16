@@ -9,6 +9,7 @@
     <description>Auctions, bidding and live prices for the RSO Auctions platform</description>
 
     <properties>
+        <jnats.version>2.27.0</jnats.version>
         <compiler-plugin.version>3.15.0</compiler-plugin.version>
         <contracts.version>0.1.0</contracts.version>
         <mapstruct.version>1.6.3</mapstruct.version>
@@ -132,9 +133,21 @@
             <artifactId>stork-service-discovery-static-list</artifactId>
             <scope>test</scope>
         </dependency>
+        <!-- NATS JetStream client: publishes the auction events (EventRelay) -->
+        <dependency>
+            <groupId>io.nats</groupId>
+            <artifactId>jnats</artifactId>
+            <version>${jnats.version}</version>
+        </dependency>
         <dependency>
             <groupId>io.quarkus</groupId>
             <artifactId>quarkus-junit</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <!-- A NATS server with JetStream for the tests (NatsTestResource) -->
+        <dependency>
+            <groupId>org.testcontainers</groupId>
+            <artifactId>testcontainers</artifactId>
             <scope>test</scope>
         </dependency>
         <dependency>
