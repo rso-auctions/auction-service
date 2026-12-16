@@ -1,0 +1,16 @@
+# Rules that change while the service runs (RulesRegistry): auction durations and feature flags for all tenants and
+# per tenant, and the log level of the application. The pod mounts this ConfigMap as a directory and polls the file,
+# so an edit (kubectl edit or helm upgrade) takes effect within about 1–1.5 minutes without a restart: unlike the main
+# ConfigMap, it is deliberately left out of the pod's checksum annotation. Empty: the values of
+# application.properties and the main ConfigMap apply.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "auction-service.fullname" . }}-rules
+  labels:
+    {{- include "auction-service.labels" . | nindent 4 }}
+data:
+  rules.yaml: |
+    {{- if .Values.rules }}
+    {{- toYaml .Values.rules | nindent 4 }}
+    {{- end }}

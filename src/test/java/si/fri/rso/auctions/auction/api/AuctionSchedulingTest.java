@@ -30,8 +30,10 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import si.fri.rso.auctions.auction.clients.catalog.FakeCatalog;
+import si.fri.rso.auctions.auction.rules.RulesRegistry;
 import si.fri.rso.auctions.auction.security.Roles;
 import si.fri.rso.auctions.auction.support.AuctionSummaryRows;
+import si.fri.rso.auctions.auction.support.RulesFiles;
 import si.fri.rso.auctions.auction.support.TestTokens;
 import si.fri.rso.auctions.auction.tenancy.TenantRegistry;
 import si.fri.rso.auctions.auction.tenancy.TenantRequestFilter;
@@ -47,6 +49,7 @@ class AuctionSchedulingTest {
   @Inject FakeCatalog catalog;
   @Inject CircuitBreakerMaintenance circuitBreakers;
   @Inject AgroalDataSource dataSource;
+  @Inject RulesRegistry rules;
 
   @BeforeEach
   void reset() throws SQLException {
@@ -55,9 +58,10 @@ class AuctionSchedulingTest {
     deleteAuctions();
   }
 
-  /** Also after each test: other test classes expect empty tenants. */
+  /** Also after each test: other test classes expect empty tenants and the configured rules. */
   @AfterEach
   void deleteAuctions() throws SQLException {
+    RulesFiles.remove(rules);
     AuctionSummaryRows.deleteAll(dataSource, "avto", "tech");
     try (Connection connection = dataSource.getConnection();
         Statement statement = connection.createStatement()) {
@@ -189,6 +193,67 @@ class AuctionSchedulingTest {
     body.put("endsAt", start.plus(Duration.ofHours(1)).toString());
 
     schedule(body).then().statusCode(201).body("status", is("ACTIVE"));
+  }
+
+  @Test
+  void followsTheTenantsRulesAsTheyChange() {
+    Map<String, Object> threeDays = terms(UUID.randomUUID());
+    RulesFiles.write(rules, "tenants:\n  avto:\n    maxDuration: 2d\n");
+
+    schedule(threeDays)
+        .then()
+        .statusCode(400)
+        .body("code", is("VALIDATION_FAILED"))
+        .body("message", containsString("1 hour to 2 days"));
+    assertEquals(0, catalog.calls());
+
+    RulesFiles.write(rules, "tenants:\n  tech:\n    maxDuration: 2d\n");
+    catalogAnswers(SELLER, ItemStatus.ITEM_STATUS_APPROVED);
+    schedule(threeDays).then().statusCode(201);
+  }
+
+  @Test
+  void schedulingTurnedOffAnswers409() {
+    catalogAnswers(SELLER, ItemStatus.ITEM_STATUS_APPROVED);
+    RulesFiles.write(rules, "tenants:\n  avto:\n    scheduling: false\n");
+
+    schedule(terms(UUID.randomUUID()))
+        .then()
+        .statusCode(409)
+        .header("Retry-After", (String) null)
+        .body("code", is("SCHEDULING_DISABLED"));
+    assertEquals(0, catalog.calls());
+
+    RulesFiles.write(rules, "tenants:\n  avto:\n    scheduling: true\n");
+    schedule(terms(UUID.randomUUID())).then().statusCode(201);
+  }
+
+  @Test
+  void rulesEndpointShowsTheRulesInForce() {
+    given()
+        .header(TenantRequestFilter.TENANT_HEADER, "avto")
+        .get("/api/v1/rules")
+        .then()
+        .statusCode(200)
+        .body("currency", is("EUR"))
+        .body("minDuration", is("PT1H"))
+        .body("maxDuration", is("PT336H"))
+        .body("schedulingEnabled", is(true))
+        .body("bidIncrements[1].from", is(100))
+        .body("bidIncrements[1].step", is(5))
+        .body("version", is("built-in"));
+
+    RulesFiles.write(rules, "tenants:\n  tech:\n    maxDuration: 7d\n    scheduling: false\n");
+
+    given()
+        .header(TenantRequestFilter.TENANT_HEADER, "tech")
+        .get("/api/v1/rules")
+        .then()
+        .statusCode(200)
+        .body("maxDuration", is("PT168H"))
+        .body("schedulingEnabled", is(false))
+        .body("version", is(rules.version()));
+    given().get("/api/v1/rules").then().statusCode(400).body("code", is("TENANT_MISSING"));
   }
 
   @Test

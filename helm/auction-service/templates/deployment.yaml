@@ -45,6 +45,9 @@ spec:
             - configMapRef:
                 name: {{ include "auction-service.fullname" . }}
           env:
+            # The rules file (rules-configmap.yaml), polled by the service: a change applies without a restart.
+            - name: RSO_RULES_PATH
+              value: /deployments/config/rules/rules.yaml
             - name: QUARKUS_DATASOURCE_PASSWORD
               valueFrom:
                 secretKeyRef:
@@ -54,6 +57,11 @@ spec:
             allowPrivilegeEscalation: false
             capabilities:
               drop: [ALL]
+          # The whole directory, not a subPath: only then does kubelet bring a changed ConfigMap into the running pod.
+          volumeMounts:
+            - name: rules
+              mountPath: /deployments/config/rules
+              readOnly: true
           resources:
             {{- toYaml .Values.resources | nindent 12 }}
           lifecycle:
@@ -83,3 +91,7 @@ spec:
             periodSeconds: {{ .Values.probes.readiness.periodSeconds }}
             failureThreshold: {{ .Values.probes.readiness.failureThreshold }}
             timeoutSeconds: {{ .Values.probes.readiness.timeoutSeconds }}
+      volumes:
+        - name: rules
+          configMap:
+            name: {{ include "auction-service.fullname" . }}-rules

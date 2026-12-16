@@ -60,6 +60,7 @@ curl -H 'X-Tenant-Id: avto' http://localhost:8082/auction/api/v1/auctions
 | --- | --- | --- |
 | `GET /auction/api/v1/auctions` | anyone | all auctions of the tenant: active first, then scheduled, ended, cancelled; soonest end first |
 | `GET /auction/api/v1/auctions/{id}` | anyone | one auction; `404 AUCTION_NOT_FOUND` for another tenant's or an unknown id |
+| `GET /auction/api/v1/rules` | anyone | the tenant's rules in force (durations, scheduling on or off, bid increments, version; [Configuration](#configuration)) |
 | `POST /auction/api/v1/auctions` | role `seller` | put an approved item up for auction; `201` with `Location` |
 
 ```json
@@ -68,13 +69,15 @@ curl -H 'X-Tenant-Id: avto' http://localhost:8082/auction/api/v1/auctions
 
 `reservePrice` (hidden minimum, not below the starting price) and `startsAt` are optional: without `startsAt`, or
 with a start up to 5 minutes in the past, the auction starts at once (`ACTIVE`), otherwise it is `SCHEDULED`. The
-start may lie at most 30 days ahead, the auction lasts 1 hour to 14 days (`rso.auctions.*`). Prices have at most two
+start may lie at most 30 days ahead, the auction lasts 1 hour to 14 days (`rso.auctions.*`; per tenant and without a
+restart in the rules file, see [Configuration](#configuration)). Prices have at most two
 decimals and are at least 1.00, in the platform's one currency (`EUR`).
 
 **Scheduling, step by step** (`AuctionCommandServiceImpl`):
 
-1. The token is checked (role `seller`, tenant claim = `X-Tenant-Id`), then the request body and the times. A
-   request that cannot succeed never reaches catalog-service.
+1. The token is checked (role `seller`, tenant claim = `X-Tenant-Id`), then the request body, whether the tenant's
+   rules allow scheduling now (`409 SCHEDULING_DISABLED` otherwise) and the times against those rules. A request that
+   cannot succeed never reaches catalog-service.
 2. `CatalogClient` asks catalog-service for the item over gRPC (see below). The item must belong to the signed-in
    seller (`403 NOT_ITEM_OWNER`) and be approved (`409 ITEM_NOT_APPROVED`; already `IN_AUCTION`:
    `409 ITEM_ALREADY_IN_AUCTION`). An unknown item is `404 ITEM_NOT_FOUND`. If catalog-service cannot answer (down,
@@ -228,6 +231,7 @@ The Helm chart is in [`helm/auction-service`](helm/auction-service). `values.yam
 | Deployment | the service, with startup, liveness and readiness probes on `/auction/q/health/*`; replicas spread over nodes |
 | Service | `ClusterIP` on port 8080; with release name `auction-service` it is reachable in its namespace as `auction-service` |
 | ConfigMap | runtime configuration as environment variables (tenants, JDBC URL, user, catalog-service gRPC host and port, log levels, JVM heap share) |
+| ConfigMap `-rules` | the rules file (`rules` in the values), mounted as a directory: changes without a restart ([Configuration](#configuration)) |
 | PodDisruptionBudget | only with more than one replica: a node drain takes down at most one replica at a time |
 
 `values.schema.json` validates the values (e.g. tenant ids follow the same rule as in the service), and
@@ -295,9 +299,51 @@ several runs wait, only the newest is kept, so the latest commit wins.
 
 ## Configuration
 
-Configuration lives in `src/main/resources/application.properties`. Runtime properties can be overridden
-without rebuilding through an environment variable (Quarkus naming: `quarkus.http.port` → `QUARKUS_HTTP_PORT`).
+Where a value comes from, later sources overriding earlier ones:
+
+| Source | Where | Takes effect |
+| --- | --- | --- |
+| `application.properties` | in the image (`src/main/resources`) | new build |
+| profile (`%dev.`, `%test.`) | the same file, only in `quarkus:dev` and in tests | new build |
+| environment variables (Quarkus naming: `quarkus.http.port` → `QUARKUS_HTTP_PORT`) | in the cluster the main ConfigMap (`envFrom`) and the Secret of the database password, set by Helm | restart; the pod template carries a checksum of the ConfigMap, so `helm upgrade` rolls the pods |
+| rules file (`rso.rules.path`) | in the cluster the ConfigMap `auction-service-rules`, mounted as a directory | **without a restart**, within about 1–1.5 minutes (below) |
+
 Build-time properties are fixed when the image is built; changing them needs a new build.
+
+**Rules that change while the service runs.** Some decisions should be changeable by an operator at once and per
+tenant: how long auctions may last, whether sellers may schedule auctions at all (a feature flag, e.g. to pause a
+tenant), the bid increment table, and how much the application logs. They are in a YAML file that
+[`RulesRegistry`](src/main/java/si/fri/rso/auctions/auction/rules/RulesRegistry.java) reads at startup and then
+every `rso.rules.refresh` (10 s):
+
+```yaml
+logLevel: DEBUG              # level of si.fri.rso: ERROR, WARN, INFO or DEBUG
+defaults:                    # every tenant
+  maxDuration: 14d
+  bidIncrements: [{from: 0, step: 1}, {from: 100, step: 5}, {from: 1000, step: 10}]
+tenants:
+  tech:                      # only this tenant, on top of defaults
+    maxDuration: 7d
+    scheduling: false        # no new auctions for now: 409 SCHEDULING_DISABLED
+```
+
+- Every key is optional; what is missing keeps the value of `application.properties` (`rso.auctions.*`).
+- `logLevel` sets the category `si.fri.rso`; a sub-category with a level of its own in the configuration keeps it.
+- Paused scheduling answers `409 SCHEDULING_DISABLED`, not 503: it is a deliberate state of the tenant, not a
+  failure, so clients and gateways should not retry it and alerts should not count it as an outage.
+- A changed file is loaded as a whole and logged (`Rules <version> loaded`, the version is the start of its
+  SHA-256). A file that cannot be parsed, has an unknown, repeated or empty key or an unknown tenant, or makes no sense (a minimum longer than
+  the maximum, increments out of order) is refused and logged, and the last good rules stay in force; a service
+  never stops because of a bad edit, at startup neither. A file with only comments, or no file, means no overrides.
+- `GET /auction/api/v1/rules` (public, per tenant) shows the rules in force with their version, so a client or an
+  operator can see when a change has arrived.
+- In the cluster the file is `rules` in [`values.yaml`](helm/auction-service/values.yaml), rendered into the
+  ConfigMap `auction-service-rules` and mounted as a directory: kubelet then replaces the file in the running pod
+  (it would not with a `subPath` mount), within about a minute; with the 10 s poll about 1–1.5 minutes. That ConfigMap is not part of the pod's checksum,
+  so `helm upgrade` with new `rules`, or `kubectl edit configmap auction-service-rules`, changes the rules
+  without a rollout. The service polls the file instead of watching it, because Kubernetes swaps a symlink, which
+  file watchers often miss.
+- In Docker Compose the file is `compose/auction-rules/rules.yaml` in the platform repository.
 
 | Property | Purpose | Default | Changeable at |
 | --- | --- | --- | --- |
@@ -312,8 +358,13 @@ Build-time properties are fixed when the image is built; changing them needs a n
 | `quarkus.oidc.auth-server-url` | Keycloak realm URL, env `QUARKUS_OIDC_AUTH_SERVER_URL` | none in prod (`http://localhost:8180/auth/realms/rso-auctions` in dev) | runtime |
 | `quarkus.oidc.token.issuer` | Expected token issuer when it differs from Keycloak's own announcement | as announced by Keycloak | runtime |
 | `rso.auctions.currency` | Currency of all prices | `EUR` | runtime |
-| `rso.auctions.min-duration`, `rso.auctions.max-duration` | Shortest and longest auction | `1h`, `14d` | runtime |
-| `rso.auctions.max-start-delay` | How far ahead an auction may start | `30d` | runtime |
+| `rso.auctions.min-duration`, `rso.auctions.max-duration` | Shortest and longest auction | `1h`, `14d` | runtime; per tenant in the rules file, without a restart |
+| `rso.auctions.max-start-delay` | How far ahead an auction may start | `30d` | runtime; per tenant in the rules file, without a restart |
+| `rso.auctions.scheduling-enabled` | Feature flag: sellers may schedule auctions | `true` | runtime; per tenant in the rules file (`scheduling`), without a restart |
+| `rso.auctions.bid-increments` | Bid increment table, `from:step` in ascending order (for bidding) | `0:1,100:5,1000:10,10000:50` | runtime; in the rules file, without a restart |
+| `rso.rules.path` | The rules file | none (only the values here); `/deployments/config/rules/rules.yaml` in the cluster and Compose | runtime |
+| `rso.rules.refresh` | How often the rules file is checked | `10s` | runtime |
+| `quarkus.log.category."si.fri.rso".level` | Log level of the application's own code | `INFO` (`DEBUG` in values-dev) | runtime; `logLevel` in the rules file, without a restart |
 | `quarkus.hibernate-orm.multitenant` | Multitenancy strategy | `SCHEMA` | build time |
 | `quarkus.http.root-path` | Path prefix of all endpoints, used by the gateway | `/auction` | build time |
 | `quarkus.datasource.db-kind` | Database type | `postgresql` | build time |
@@ -331,6 +382,7 @@ src/main/java/si/fri/rso/auctions/auction
 ├── service        Business logic (interfaces + impl): commands and queries
 ├── persistence    Event log, open auctions, read model: entities and repositories
 ├── mappers        Entity ↔ DTO mapping
+├── rules          Auction rules, feature flags and log level from the rules file, reloaded without a restart
 └── tenancy        Tenant resolution, schema per tenant, migrations per tenant
 src/main/resources  Configuration; Liquibase migrations in db/changelog
 src/main/docker     Dockerfile

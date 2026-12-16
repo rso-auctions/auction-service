@@ -19,6 +19,7 @@ import si.fri.rso.auctions.auction.exceptions.InvalidAuctionException;
 import si.fri.rso.auctions.auction.exceptions.ItemAlreadyInAuctionException;
 import si.fri.rso.auctions.auction.exceptions.ItemNotApprovedException;
 import si.fri.rso.auctions.auction.exceptions.NotItemOwnerException;
+import si.fri.rso.auctions.auction.exceptions.SchedulingDisabledException;
 import si.fri.rso.auctions.auction.lib.dto.ErrorResponse;
 
 /**
@@ -58,6 +59,15 @@ public class ApiExceptionMappers {
   @ServerExceptionMapper
   public RestResponse<ErrorResponse> invalidAuction(InvalidAuctionException e) {
     return error(RestResponse.Status.BAD_REQUEST, "VALIDATION_FAILED", e.getMessage());
+  }
+
+  /**
+   * The operator paused scheduling for the tenant (rules file): a deliberate state of the tenant, not a failure of
+   * the service, so 409 rather than 503, which clients and gateways would retry and alerts would count as an outage.
+   */
+  @ServerExceptionMapper
+  public RestResponse<ErrorResponse> schedulingDisabled(SchedulingDisabledException e) {
+    return error(RestResponse.Status.CONFLICT, "SCHEDULING_DISABLED", e.getMessage());
   }
 
   /**

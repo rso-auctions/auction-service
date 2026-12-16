@@ -98,11 +98,13 @@ public interface AuctionApiSpec {
       responseCode = "409",
       description =
           "The item is not approved (ITEM_NOT_APPROVED) or already has a scheduled or running auction"
-              + " (ITEM_ALREADY_IN_AUCTION)",
+              + " (ITEM_ALREADY_IN_AUCTION), or the operator has paused scheduling for the tenant"
+              + " (SCHEDULING_DISABLED, rules file)",
       content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
   @APIResponse(
       responseCode = "503",
-      description = "catalog-service cannot confirm the item now (CATALOG_UNAVAILABLE); try again after Retry-After",
+      description =
+          "catalog-service cannot confirm the item now (CATALOG_UNAVAILABLE)",
       headers = @Header(name = "Retry-After", description = "Seconds to wait"),
       content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
   @POST

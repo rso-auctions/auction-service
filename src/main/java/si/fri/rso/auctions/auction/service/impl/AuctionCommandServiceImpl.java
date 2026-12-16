@@ -17,6 +17,7 @@ import si.fri.rso.auctions.auction.exceptions.InvalidAuctionException;
 import si.fri.rso.auctions.auction.exceptions.ItemAlreadyInAuctionException;
 import si.fri.rso.auctions.auction.exceptions.ItemNotApprovedException;
 import si.fri.rso.auctions.auction.exceptions.NotItemOwnerException;
+import si.fri.rso.auctions.auction.exceptions.SchedulingDisabledException;
 import si.fri.rso.auctions.auction.lib.dto.AuctionCreateRequest;
 import si.fri.rso.auctions.auction.lib.dto.AuctionSummary;
 import si.fri.rso.auctions.auction.mappers.AuctionSummaryMapper;
@@ -26,6 +27,8 @@ import si.fri.rso.auctions.auction.persistence.OpenAuctionRepository;
 import si.fri.rso.auctions.auction.persistence.models.AuctionSummaryEntity;
 import si.fri.rso.auctions.auction.persistence.models.AuctionSummaryStatus;
 import si.fri.rso.auctions.auction.persistence.models.OpenAuctionEntity;
+import si.fri.rso.auctions.auction.rules.AuctionRules;
+import si.fri.rso.auctions.auction.rules.RulesRegistry;
 import si.fri.rso.auctions.auction.security.CurrentUser;
 import si.fri.rso.auctions.auction.service.AuctionCommandService;
 import si.fri.rso.auctions.auction.tenancy.TenantContext;
@@ -59,10 +62,8 @@ public class AuctionCommandServiceImpl implements AuctionCommandService {
   private final OpenAuctionRepository openAuctionRepository;
   private final AuctionSummaryRepository summaryRepository;
   private final AuctionSummaryMapper summaryMapper;
+  private final RulesRegistry rulesRegistry;
   private final String currency;
-  private final Duration minDuration;
-  private final Duration maxDuration;
-  private final Duration maxStartDelay;
 
   public AuctionCommandServiceImpl(
       CatalogClient catalogClient,
@@ -72,10 +73,8 @@ public class AuctionCommandServiceImpl implements AuctionCommandService {
       OpenAuctionRepository openAuctionRepository,
       AuctionSummaryRepository summaryRepository,
       AuctionSummaryMapper summaryMapper,
-      @ConfigProperty(name = "rso.auctions.currency") String currency,
-      @ConfigProperty(name = "rso.auctions.min-duration") Duration minDuration,
-      @ConfigProperty(name = "rso.auctions.max-duration") Duration maxDuration,
-      @ConfigProperty(name = "rso.auctions.max-start-delay") Duration maxStartDelay) {
+      RulesRegistry rulesRegistry,
+      @ConfigProperty(name = "rso.auctions.currency") String currency) {
     this.catalogClient = catalogClient;
     this.currentUser = currentUser;
     this.tenantContext = tenantContext;
@@ -83,20 +82,24 @@ public class AuctionCommandServiceImpl implements AuctionCommandService {
     this.openAuctionRepository = openAuctionRepository;
     this.summaryRepository = summaryRepository;
     this.summaryMapper = summaryMapper;
+    this.rulesRegistry = rulesRegistry;
     this.currency = currency;
-    this.minDuration = minDuration;
-    this.maxDuration = maxDuration;
-    this.maxStartDelay = maxStartDelay;
   }
 
   @Override
   public AuctionSummary schedule(AuctionCreateRequest request) {
     String sellerId = currentUser.requireId();
-    // Times are checked before the remote call: a request that cannot succeed does not reach catalog-service.
+    String tenantId = tenantContext.getTenantId().orElseThrow();
+    // The tenant's rules as they are now (they can change while the service runs, RulesRegistry); checked before
+    // the remote call, so a request that cannot succeed does not reach catalog-service.
+    AuctionRules rules = rulesRegistry.forTenant(tenantId);
+    if (!rules.schedulingEnabled()) {
+      throw new SchedulingDisabledException();
+    }
     Instant now = Instant.now().truncatedTo(ChronoUnit.MILLIS);
     Instant startsAt = startOf(request, now);
     Instant endsAt = request.endsAt().truncatedTo(ChronoUnit.MILLIS);
-    checkTerms(request, startsAt, endsAt, now);
+    checkTerms(request, rules, startsAt, endsAt, now);
 
     CatalogItem item = catalogClient.getItemForAuction(request.itemId());
     if (!item.sellerId().equals(sellerId)) {
@@ -113,7 +116,7 @@ public class AuctionCommandServiceImpl implements AuctionCommandService {
     AuctionScheduled event =
         new AuctionScheduled(
             auctionId,
-            tenantContext.getTenantId().orElseThrow(),
+            tenantId,
             item.id(),
             sellerId,
             item.title(),
@@ -172,7 +175,11 @@ public class AuctionCommandServiceImpl implements AuctionCommandService {
     return requested.truncatedTo(ChronoUnit.MILLIS);
   }
 
-  private void checkTerms(AuctionCreateRequest request, Instant startsAt, Instant endsAt, Instant now) {
+  private static void checkTerms(
+      AuctionCreateRequest request, AuctionRules rules, Instant startsAt, Instant endsAt, Instant now) {
+    Duration minDuration = rules.minDuration();
+    Duration maxDuration = rules.maxDuration();
+    Duration maxStartDelay = rules.maxStartDelay();
     if (startsAt.isAfter(now.plus(maxStartDelay))) {
       throw new InvalidAuctionException("startsAt: must be within " + describe(maxStartDelay) + ".");
     }

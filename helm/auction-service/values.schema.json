@@ -1,32 +1,85 @@
 {
   "$schema": "https://json-schema.org/draft-07/schema#",
   "type": "object",
-  "required": ["replicaCount", "image", "config", "databaseSecret", "jvm", "resources", "probes"],
+  "required": [
+    "replicaCount",
+    "image",
+    "config",
+    "databaseSecret",
+    "jvm",
+    "resources",
+    "probes"
+  ],
   "properties": {
-    "replicaCount": { "type": "integer", "minimum": 1 },
+    "replicaCount": {
+      "type": "integer",
+      "minimum": 1
+    },
     "image": {
       "type": "object",
-      "required": ["repository", "tag", "pullPolicy"],
+      "required": [
+        "repository",
+        "tag",
+        "pullPolicy"
+      ],
       "properties": {
-        "repository": { "type": "string", "minLength": 1 },
-        "tag": { "type": "string" },
-        "pullPolicy": { "enum": ["Always", "IfNotPresent", "Never"] }
+        "repository": {
+          "type": "string",
+          "minLength": 1
+        },
+        "tag": {
+          "type": "string"
+        },
+        "pullPolicy": {
+          "enum": [
+            "Always",
+            "IfNotPresent",
+            "Never"
+          ]
+        }
       }
     },
     "imagePullSecrets": {
       "type": "array",
-      "items": { "type": "object", "required": ["name"], "properties": { "name": { "type": "string" } } }
+      "items": {
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          }
+        }
+      }
     },
     "service": {
       "type": "object",
       "properties": {
-        "type": { "enum": ["ClusterIP", "NodePort", "LoadBalancer"] },
-        "port": { "type": "integer", "minimum": 1, "maximum": 65535 }
+        "type": {
+          "enum": [
+            "ClusterIP",
+            "NodePort",
+            "LoadBalancer"
+          ]
+        },
+        "port": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535
+        }
       }
     },
     "config": {
       "type": "object",
-      "required": ["tenants", "datasource", "oidc", "catalog", "logLevel", "appLogLevel"],
+      "required": [
+        "tenants",
+        "datasource",
+        "oidc",
+        "catalog",
+        "logLevel",
+        "appLogLevel"
+      ],
       "properties": {
         "tenants": {
           "description": "Comma-separated tenant ids, same rule as TenantsConfig in the service; empty only in the base values.",
@@ -35,15 +88,27 @@
         },
         "datasource": {
           "type": "object",
-          "required": ["jdbcUrl", "username"],
+          "required": [
+            "jdbcUrl",
+            "username"
+          ],
           "properties": {
-            "jdbcUrl": { "type": "string", "pattern": "^$|^jdbc:postgresql://" },
-            "username": { "type": "string", "minLength": 1 }
+            "jdbcUrl": {
+              "type": "string",
+              "pattern": "^$|^jdbc:postgresql://"
+            },
+            "username": {
+              "type": "string",
+              "minLength": 1
+            }
           }
         },
         "oidc": {
           "type": "object",
-          "required": ["authServerUrl", "issuer"],
+          "required": [
+            "authServerUrl",
+            "issuer"
+          ],
           "additionalProperties": false,
           "properties": {
             "authServerUrl": {
@@ -61,29 +126,150 @@
         "catalog": {
           "description": "catalog-service gRPC: the headless Service (in the release namespace) whose DNS lists the catalog pods, their gRPC port and the cluster DNS domain.",
           "type": "object",
-          "required": ["grpcService", "grpcPort", "clusterDomain"],
+          "required": [
+            "grpcService",
+            "grpcPort",
+            "clusterDomain"
+          ],
           "properties": {
-            "grpcService": { "type": "string", "pattern": "^[a-z]([-a-z0-9]{0,61}[a-z0-9])?$" },
-            "grpcPort": { "type": "integer", "minimum": 1, "maximum": 65535 },
-            "clusterDomain": { "type": "string", "pattern": "^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$" }
+            "grpcService": {
+              "type": "string",
+              "pattern": "^[a-z]([-a-z0-9]{0,61}[a-z0-9])?$"
+            },
+            "grpcPort": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 65535
+            },
+            "clusterDomain": {
+              "type": "string",
+              "pattern": "^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$"
+            }
           }
         },
-        "logLevel": { "enum": ["TRACE", "DEBUG", "INFO", "WARN", "ERROR"] },
-        "appLogLevel": { "enum": ["TRACE", "DEBUG", "INFO", "WARN", "ERROR"] }
+        "logLevel": {
+          "enum": [
+            "TRACE",
+            "DEBUG",
+            "INFO",
+            "WARN",
+            "ERROR"
+          ]
+        },
+        "appLogLevel": {
+          "enum": [
+            "TRACE",
+            "DEBUG",
+            "INFO",
+            "WARN",
+            "ERROR"
+          ]
+        }
       }
     },
     "databaseSecret": {
       "type": "object",
-      "required": ["name", "passwordKey"],
+      "required": [
+        "name",
+        "passwordKey"
+      ],
       "properties": {
-        "name": { "type": "string", "minLength": 1 },
-        "passwordKey": { "type": "string", "minLength": 1 }
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "passwordKey": {
+          "type": "string",
+          "minLength": 1
+        }
       }
     },
     "jvm": {
       "type": "object",
-      "properties": { "maxMemRatio": { "type": "integer", "minimum": 10, "maximum": 90 } }
+      "properties": {
+        "maxMemRatio": {
+          "type": "integer",
+          "minimum": 10,
+          "maximum": 90
+        }
+      }
     },
-    "preStopSleepSeconds": { "type": "integer", "minimum": 0, "maximum": 25 }
+    "preStopSleepSeconds": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 25
+    },
+    "rules": {
+      "description": "Rules file, changeable without a restart (RulesRegistry checks it in detail).",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "logLevel": {
+          "enum": [
+            "ERROR",
+            "WARN",
+            "INFO",
+            "DEBUG"
+          ]
+        },
+        "defaults": {
+          "$ref": "#/definitions/ruleOverride"
+        },
+        "tenants": {
+          "type": "object",
+          "propertyNames": {
+            "pattern": "^[a-z]([a-z0-9_]{0,29}[a-z0-9])?$"
+          },
+          "additionalProperties": {
+            "$ref": "#/definitions/ruleOverride"
+          }
+        }
+      }
+    }
+  },
+  "definitions": {
+    "ruleOverride": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "minDuration": {
+          "type": "string",
+          "minLength": 1
+        },
+        "maxDuration": {
+          "type": "string",
+          "minLength": 1
+        },
+        "maxStartDelay": {
+          "type": "string",
+          "minLength": 1
+        },
+        "scheduling": {
+          "type": "boolean"
+        },
+        "bidIncrements": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": [
+              "from",
+              "step"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "from": {
+                "type": "number",
+                "minimum": 0
+              },
+              "step": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              }
+            }
+          }
+        }
+      }
+    }
   }
 }

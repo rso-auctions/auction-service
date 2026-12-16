@@ -42,6 +42,16 @@ config:
   logLevel: INFO
   appLogLevel: INFO
 
+# The rules file (rules-configmap.yaml, read by RulesRegistry): changeable without a restart. Keys: logLevel
+# (ERROR, WARN, INFO, DEBUG for si.fri.rso), defaults and tenants.<id> with minDuration, maxDuration, maxStartDelay
+# (90m, 1h, 14d), scheduling (true/false) and bidIncrements ([{from, step}], from 0 up). Missing keys keep the values
+# of application.properties. Example:
+#   rules:
+#     tenants:
+#       tech:
+#         maxDuration: 7d
+rules: {}
+
 # The database password is read from an existing Secret; the chart never stores it.
 databaseSecret:
   name: auction-db

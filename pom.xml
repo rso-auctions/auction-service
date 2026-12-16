@@ -106,6 +106,15 @@
             <groupId>io.quarkus</groupId>
             <artifactId>quarkus-smallrye-fault-tolerance</artifactId>
         </dependency>
+        <!-- Rules file: polled for changes, written in YAML -->
+        <dependency>
+            <groupId>io.quarkus</groupId>
+            <artifactId>quarkus-scheduler</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>com.fasterxml.jackson.dataformat</groupId>
+            <artifactId>jackson-dataformat-yaml</artifactId>
+        </dependency>
         <!-- Shared .proto files; quarkus-grpc generates the stubs from them (scan-for-proto). -->
         <dependency>
             <groupId>si.fri.rso.auctions</groupId>
