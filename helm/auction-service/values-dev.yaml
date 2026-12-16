@@ -10,5 +10,5 @@ config:
     jdbcUrl: jdbc:postgresql://auction-db:5432/auction
   oidc:
     # Keycloak on kind has no fixed public address; the browser signs in through the gateway (platform, values/edge-kind.yaml).
-    issuer: http://auctions.127-0-0-1.sslip.io/auth/realms/rso-auctions
+    issuer: https://auctions.127-0-0-1.sslip.io/auth/realms/rso-auctions
   appLogLevel: DEBUG
