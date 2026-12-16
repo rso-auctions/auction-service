@@ -19,6 +19,7 @@ env:
   AKS_RESOURCE_GROUP: rso-rg
   AKS_CLUSTER: rso-cluster
   K8S_NAMESPACE: rso
+  PREMIUM_NAMESPACE: tenant-premium
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -147,9 +148,10 @@ jobs:
     needs: image
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    # Must exceed Helm's worst case: the upgrade wait plus the rollback wait (2 x --timeout) plus setup, otherwise the
-    # runner is killed mid-rollback and the release stays locked (pending-rollback).
-    timeout-minutes: 25
+    # Must exceed Helm's worst case: for both releases (shared and premium) the upgrade wait plus the rollback wait
+    # (2 x --timeout) plus setup, otherwise the runner is killed mid-rollback and the release stays locked
+    # (pending-rollback).
+    timeout-minutes: 50
     # The Azure federated credential trusts only tokens of this environment (subject ...:environment:prod).
     environment: prod
     permissions:
@@ -221,6 +223,28 @@ jobs:
             --set-string image.tag="$TAG" \
             --rollback-on-failure --wait --timeout 6m --history-max 5
 
+      # The premium tenant's own copy in its namespace (README, Premium tenant), if that namespace has been set up from
+      # the platform repository; otherwise skipped with a notice.
+      - name: Helm upgrade (premium tenant)
+        if: steps.cluster.outputs.running == 'true'
+        env:
+          TAG: ${{ needs.image.outputs.tag }}
+        run: |
+          if ! err=$(kubectl get secret auction-db -n "$PREMIUM_NAMESPACE" 2>&1 > /dev/null); then
+            if grep -q NotFound <<< "$err"; then
+              echo "::notice title=Premium tenant skipped::No auction-db Secret in namespace $PREMIUM_NAMESPACE."
+              exit 0
+            fi
+            echo "::error title=Cluster not reachable::$err"
+            exit 1
+          fi
+          helm upgrade --install auction-service helm/auction-service \
+            -f helm/auction-service/values-prod.yaml \
+            -f helm/auction-service/values-tenant-premium.yaml \
+            -n "$PREMIUM_NAMESPACE" \
+            --set-string image.tag="$TAG" \
+            --rollback-on-failure --wait --timeout 6m --history-max 5
+
       - name: Summary
         if: steps.cluster.outputs.running == 'true'
         env:
@@ -231,5 +255,6 @@ jobs:
             echo "Image tag: \`$TAG\`"
             echo '```'
             kubectl get deploy,pods -n "$K8S_NAMESPACE" -l app.kubernetes.io/instance=auction-service
+            kubectl get deploy,pods -n "$PREMIUM_NAMESPACE" -l app.kubernetes.io/instance=auction-service 2>/dev/null || true
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"

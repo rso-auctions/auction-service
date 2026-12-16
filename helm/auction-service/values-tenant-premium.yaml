@@ -1,0 +1,16 @@
+# Premium tenant: its own copy of the service in its own namespace (tenant-premium), with its own database there
+# (platform: helm/postgres with values/auction-db.yaml, installed into tenant-premium). Used on top of values-prod.yaml
+# (AKS) or values-dev.yaml (kind):
+#   helm upgrade --install auction-service helm/auction-service -f helm/auction-service/values-prod.yaml \
+#     -f helm/auction-service/values-tenant-premium.yaml -n tenant-premium
+# Keycloak and NATS stay shared in the namespace rso; the gateway routes the premium host to this namespace.
+
+# One replica: the namespace's ResourceQuota (platform, values/tenant-premium.yaml) is sized for one of each.
+replicaCount: 1
+
+config:
+  # Only the premium tenant; the shared copy in rso does not know it, so it can never serve it by mistake.
+  tenants: premium
+  oidc:
+    # Keycloak lives in rso; the short name keycloak only resolves inside that namespace.
+    authServerUrl: http://keycloak.rso.svc.cluster.local:8080/auth/realms/rso-auctions

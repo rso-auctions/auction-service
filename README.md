@@ -221,6 +221,7 @@ docker build -f src/main/docker/Dockerfile.jvm -t auction-service .
 
 The Helm chart is in [`helm/auction-service`](helm/auction-service). `values.yaml` holds the defaults,
 `values-dev.yaml` (local kind cluster) and `values-prod.yaml` (AKS) what differs per environment.
+`values-tenant-premium.yaml` goes on top of either for the premium tenant's own copy (below).
 
 | Resource | Content |
 | --- | --- |
@@ -250,6 +251,17 @@ helm upgrade --install auction-service helm/auction-service -f helm/auction-serv
   --kube-context kind-rso -n rso
 ```
 
+**Premium tenant.** The tenant `premium` gets its own copy of the service in the namespace `tenant-premium`, with
+its own database there (silo), while the other tenants share the copy in `rso` (pool). The same chart, with
+[`values-tenant-premium.yaml`](helm/auction-service/values-tenant-premium.yaml) on top: only the tenant `premium`, one
+replica, Keycloak by its full name in `rso`. The namespace itself (quota, limits, network policy) and the gateway
+route come from the [`platform`](https://github.com/rso-auctions/platform#premium-tenant) repository:
+
+```shell
+helm upgrade --install auction-service helm/auction-service -f helm/auction-service/values-dev.yaml \
+  -f helm/auction-service/values-tenant-premium.yaml --kube-context kind-rso -n tenant-premium
+```
+
 ## Continuous delivery to AKS
 
 Every push to `main` (and a manual run of the CI workflow on `main`) deploys the new image to the AKS cluster
@@ -269,6 +281,8 @@ Every push to `main` (and a manual run of the CI workflow on `main`) deploys the
 4. checks that the `auction-db` Secret exists, i.e. that the database from `platform` is installed;
 5. runs `helm upgrade --install` with `values-prod.yaml` and `image.tag` set to the commit SHA, waits until the new
    pods are ready and rolls back to the previous release if they are not within 6 minutes.
+6. does the same for the premium tenant's copy in the namespace `tenant-premium` (with `values-tenant-premium.yaml`
+   on top), if that namespace has its `auction-db` Secret; otherwise it skips it with a notice.
 
 Deployments never run in parallel: a newer run on `main` waits for the running one instead of cancelling it. If
 several runs wait, only the newest is kept, so the latest commit wins.
