@@ -1,0 +1,60 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<databaseChangeLog xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog
+                   https://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-latest.xsd">
+
+    <!--
+        Write side of auctions. auction_events is the source of truth (event sourcing): an append-only log, one stream
+        per auction, versions 1, 2, … without gaps; the unique (stream_id, version) makes two writers of the same
+        auction conflict instead of both appending. position orders the events of the tenant in insert order; it is not
+        commit order (a transaction that started earlier can commit later), so the relay to NATS (a later step, the log
+        is also the outbox) must not rely on "everything up to the last position is published". open_auctions holds the rule "at most one scheduled or
+        running auction per item" on the write side, so it does not depend on a read model.
+    -->
+    <changeSet id="20261216-1" author="rso-auctions">
+        <createTable tableName="auction_events">
+            <column name="position" type="bigint" autoIncrement="true">
+                <constraints primaryKey="true" nullable="false"/>
+            </column>
+            <column name="event_id" type="uuid">
+                <constraints nullable="false" unique="true" uniqueConstraintName="ux_auction_events_event_id"/>
+            </column>
+            <column name="stream_id" type="uuid">
+                <constraints nullable="false"/>
+            </column>
+            <column name="version" type="integer">
+                <constraints nullable="false"/>
+            </column>
+            <column name="type" type="varchar(64)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="schema_version" type="integer">
+                <constraints nullable="false"/>
+            </column>
+            <column name="payload" type="jsonb">
+                <constraints nullable="false"/>
+            </column>
+            <column name="occurred_at" type="timestamp with time zone">
+                <constraints nullable="false"/>
+            </column>
+        </createTable>
+        <addUniqueConstraint tableName="auction_events" columnNames="stream_id, version"
+                             constraintName="ux_auction_events_stream_version"/>
+        <sql>
+            alter table auction_events add constraint ck_auction_events_version check (version &gt;= 1);
+        </sql>
+
+        <createTable tableName="open_auctions">
+            <column name="item_id" type="uuid">
+                <constraints primaryKey="true" nullable="false"/>
+            </column>
+            <column name="auction_id" type="uuid">
+                <constraints nullable="false" unique="true" uniqueConstraintName="ux_open_auctions_auction_id"/>
+            </column>
+            <column name="created_at" type="timestamp with time zone">
+                <constraints nullable="false"/>
+            </column>
+        </createTable>
+    </changeSet>
+</databaseChangeLog>

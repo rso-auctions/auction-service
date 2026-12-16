@@ -11,6 +11,7 @@ import java.sql.SQLException;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import si.fri.rso.auctions.auction.support.AuctionSummaryRows;
 
@@ -20,6 +21,7 @@ class TenantIsolationTest {
 
   @Inject AgroalDataSource dataSource;
 
+  @BeforeEach
   @AfterEach
   void cleanUp() throws SQLException {
     AuctionSummaryRows.deleteAll(dataSource, "avto", "tech");

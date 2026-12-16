@@ -5,4 +5,5 @@
                    https://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-latest.xsd">
 
     <include file="db.20261201.create-auction-summaries.xml" relativeToChangelogFile="true"/>
+    <include file="db.20261216.auction-events.xml" relativeToChangelogFile="true"/>
 </databaseChangeLog>

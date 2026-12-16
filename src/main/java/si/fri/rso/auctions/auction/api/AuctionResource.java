@@ -1,21 +1,50 @@
 package si.fri.rso.auctions.auction.api;
 
+import jakarta.annotation.security.RolesAllowed;
+import jakarta.ws.rs.core.Context;
+import jakarta.ws.rs.core.UriInfo;
+import java.net.URI;
 import java.util.List;
+import java.util.UUID;
+import org.jboss.resteasy.reactive.RestResponse;
 import si.fri.rso.auctions.auction.api.specs.AuctionApiSpec;
+import si.fri.rso.auctions.auction.lib.dto.AuctionCreateRequest;
 import si.fri.rso.auctions.auction.lib.dto.AuctionSummary;
+import si.fri.rso.auctions.auction.security.Roles;
+import si.fri.rso.auctions.auction.service.AuctionCommandService;
 import si.fri.rso.auctions.auction.service.AuctionQueryService;
 
-/** REST resource implementing {@link AuctionApiSpec}. */
+/**
+ * REST resource implementing {@link AuctionApiSpec}. Reading is public; scheduling needs the role seller. The
+ * methods return plain values, so they run on a worker thread, which the blocking catalog-service client needs.
+ */
 public class AuctionResource implements AuctionApiSpec {
 
   private final AuctionQueryService auctionQueryService;
+  private final AuctionCommandService auctionCommandService;
 
-  public AuctionResource(AuctionQueryService auctionQueryService) {
+  @Context UriInfo uriInfo;
+
+  public AuctionResource(AuctionQueryService auctionQueryService, AuctionCommandService auctionCommandService) {
     this.auctionQueryService = auctionQueryService;
+    this.auctionCommandService = auctionCommandService;
   }
 
   @Override
   public List<AuctionSummary> getAll() {
     return auctionQueryService.getAll();
+  }
+
+  @Override
+  public AuctionSummary get(UUID id) {
+    return auctionQueryService.get(id);
+  }
+
+  @Override
+  @RolesAllowed(Roles.SELLER)
+  public RestResponse<AuctionSummary> schedule(AuctionCreateRequest request) {
+    AuctionSummary auction = auctionCommandService.schedule(request);
+    URI location = uriInfo.getAbsolutePathBuilder().path(auction.id().toString()).build();
+    return RestResponse.ResponseBuilder.<AuctionSummary>created(location).entity(auction).build();
   }
 }

@@ -5,8 +5,9 @@ bidding with proxy bids and soft close, hidden reserve prices and live prices fo
 stored as events (event sourcing) and read through separate read models (CQRS). It asks catalog-service for item
 data over gRPC and exchanges NATS JetStream events with it.
 
-> Status: walking skeleton. The auction list is read from its PostgreSQL read model, and the gRPC client of
-> catalog-service is ready for scheduling auctions; event sourcing, bidding and NATS come next.
+> Status: sellers can put approved items up for auction; catalog-service confirms the item over gRPC, with a
+> circuit breaker, retries and a fallback. The auction is stored as its first event and in the read model the list
+> shows. Bidding, the scheduler (start and end), NATS and live prices come next.
 
 ## Tech stack
 
@@ -53,6 +54,45 @@ API requests (`/auction/api/...`) must name the tenant in the `X-Tenant-Id` head
 curl -H 'X-Tenant-Id: avto' http://localhost:8082/auction/api/v1/auctions
 ```
 
+## Auctions
+
+| Method and path | Who | What |
+| --- | --- | --- |
+| `GET /auction/api/v1/auctions` | anyone | all auctions of the tenant: active first, then scheduled, ended, cancelled; soonest end first |
+| `GET /auction/api/v1/auctions/{id}` | anyone | one auction; `404 AUCTION_NOT_FOUND` for another tenant's or an unknown id |
+| `POST /auction/api/v1/auctions` | role `seller` | put an approved item up for auction; `201` with `Location` |
+
+```json
+{ "itemId": "…", "startingPrice": 1500.00, "reservePrice": 2000.00, "startsAt": "2026-12-20T18:00:00Z", "endsAt": "2026-12-27T18:00:00Z" }
+```
+
+`reservePrice` (hidden minimum, not below the starting price) and `startsAt` are optional: without `startsAt`, or
+with a start up to 5 minutes in the past, the auction starts at once (`ACTIVE`), otherwise it is `SCHEDULED`. The
+start may lie at most 30 days ahead, the auction lasts 1 hour to 14 days (`rso.auctions.*`). Prices have at most two
+decimals and are at least 1.00, in the platform's one currency (`EUR`).
+
+**Scheduling, step by step** (`AuctionCommandServiceImpl`):
+
+1. The token is checked (role `seller`, tenant claim = `X-Tenant-Id`), then the request body and the times. A
+   request that cannot succeed never reaches catalog-service.
+2. `CatalogClient` asks catalog-service for the item over gRPC (see below). The item must belong to the signed-in
+   seller (`403 NOT_ITEM_OWNER`) and be approved (`409 ITEM_NOT_APPROVED`; already `IN_AUCTION`:
+   `409 ITEM_ALREADY_IN_AUCTION`). An unknown item is `404 ITEM_NOT_FOUND`. If catalog-service cannot answer (down,
+   too slow, circuit breaker open), the answer is `503 CATALOG_UNAVAILABLE` with `Retry-After: 10`, and nothing is
+   written.
+3. Only then a transaction of its own (the remote call never holds a database connection) writes three rows: the
+   event `AuctionScheduled` (version 1 of the auction's stream, with a snapshot of the item), the item in
+   `open_auctions`, and the auction in the read model `auction_summaries`.
+
+Nothing is reserved in catalog-service: the contract's `GetItemForAuction` only reads. Two requests for the same
+item close together both see it approved; the primary key of `open_auctions` lets exactly one of them write, the
+other gets `409 ITEM_ALREADY_IN_AUCTION` (a test sends two at once). catalog-service will mark the item
+`IN_AUCTION` when it receives the `AuctionScheduled` event over NATS, which comes in a later step; until then the
+catalog keeps showing it as approved.
+
+Error responses have the body `{"code": "…", "message": "…"}` with the same codes as catalog-service where the
+meaning is the same (`VALIDATION_FAILED`, `MALFORMED_REQUEST`, `TENANT_*`, `NOT_FOUND`).
+
 ## catalog-service client (gRPC)
 
 `CatalogClient` calls `rso.auctions.catalog.v1.CatalogService.GetItemForAuction` (contract in
@@ -82,7 +122,7 @@ sends the calls to them in turn (round robin).
 | Deadline | 1 s per attempt (`rso.catalog.grpc.deadline`), sent to catalog-service | a slow answer must not hold a request thread; the server stops working on a call nobody waits for |
 | Circuit breaker `catalog` | opens when at least half of the last 10 attempts failed; after 10 s, 2 successful trial calls close it | a sick catalog-service gets no load, and callers fail at once instead of waiting |
 | Retry | 2 more attempts, 100 ms apart (±50 ms jitter), only for failures that may pass (`UNAVAILABLE`, deadline, `INTERNAL`, ...); no new attempt after 3 s | the call only reads, so repeating it is safe; a missing item is an answer and is not retried. A call takes at most about 3 s plus one deadline |
-| Fallback | every failure of catalog-service, including an open breaker, becomes `CatalogUnavailableException`, with the original failure as its cause | there is no safe substitute for current item data, so the fallback fails fast with one clear error (later a `503` for the user) instead of a default value |
+| Fallback | every temporary failure of catalog-service (the retried statuses, including an open breaker) becomes `CatalogUnavailableException`, with the original failure as its cause | there is no safe substitute for current item data, so the fallback fails fast with one clear error (`503 CATALOG_UNAVAILABLE` for the user) instead of a default value |
 
 A missing item (`NOT_FOUND`) becomes `CatalogItemNotFoundException`. `INVALID_ARGUMENT` and other statuses that
 mean this service sent a wrong call become `IllegalStateException`. Neither is retried, and the breaker counts both
@@ -100,7 +140,9 @@ server.
 
 | Table | Content |
 | --- | --- |
-| `auction_summaries` | Read model of auctions for lists: item, title, status, current price, currency, end time. Projections will fill it from the auction events; it is not the source of truth and can be rebuilt. `last_event_version` is the aggregate version of the last applied event, so a projection skips events it has already applied. |
+| `auction_events` | The source of truth (event sourcing): an append-only log, one stream per auction (`stream_id` = auction id), versions 1, 2, … without gaps. Unique `(stream_id, version)`, so two writers of one auction conflict instead of both appending. `type` and `schema_version` say how to read the JSON `payload`; `event_id` lets consumers process each event once; `position` orders the events in insert order, not commit order, so the relay to NATS (the log is also the outbox; a later step) will mark what it has published instead of remembering only the last position. Today the only event is `AuctionScheduled`. |
+| `open_auctions` | Items with a scheduled or running auction (primary key `item_id`): the rule "one open auction per item" on the write side, independent of any read model. The row goes when the auction ends or is cancelled. |
+| `auction_summaries` | Read model of auctions for lists: item, title, status, current price, currency, end time. Written in the same transaction as the event for now; once there are more events, a projection of the log fills it, and it can be rebuilt from the log. `last_event_version` is the aggregate version of the last applied event, so a projection skips events it has already applied. |
 
 ## Multitenancy
 
@@ -117,12 +159,30 @@ The same model as in [catalog-service](https://github.com/rso-auctions/catalog-s
   a PostgreSQL advisory lock so several pods can start at once. Quarkus' own `migrate-at-start` only covers the
   default schema, so it is disabled. Raw JDBC must name the schema in table names (`tenant_avto.auction_summaries`).
 
-**Trust model.** The service trusts `X-Tenant-Id`. In the cluster the API gateway must *overwrite* it from the
-request host, and only the gateway may reach the pods. A check against the `tenant` claim of the Keycloak token
-comes in a later step.
+**Trust model.** The service trusts `X-Tenant-Id`. In the cluster the API gateway *overwrites* it from the request
+host, and only the gateway may reach the pods. A signed-in user must also belong to the tenant: see
+[Security](#security).
 
 **Adding a tenant** means adding its id to `rso.tenants.ids` and a rolling restart; the schema is created on
 startup.
+
+## Security
+
+The same rules and code as in [catalog-service](https://github.com/rso-auctions/catalog-service#security): access
+tokens from Keycloak (realm `rso-auctions`, client `auction-web`, audience `rso-api`), checked locally (signature,
+expiry with 10 s tolerance, issuer, audience; never introspection), realm roles from `realm_access.roles`.
+
+| Rule | Where | Answer |
+| --- | --- | --- |
+| Reading auctions is public, without a token or with a valid one | no annotation | `401` for an invalid or expired token, also here |
+| Scheduling needs the role `seller` | `@RolesAllowed(Roles.SELLER)` | `401` without a valid token, `403` without the role |
+| A signed-in user acts only in their own tenant: the token's `tenant` claim must equal `X-Tenant-Id` | `TenantClaimFilter` | `403 TENANT_MISMATCH` |
+
+Keycloak's address: `QUARKUS_OIDC_AUTH_SERVER_URL` (Helm `config.oidc.authServerUrl`), and while Keycloak has no
+fixed public address the expected issuer `config.oidc.issuer` (`QUARKUS_OIDC_TOKEN_ISSUER`); dev mode uses the
+Keycloak of Docker Compose on `localhost:8180`. Tests sign their own tokens (`support/TestTokenKeys`,
+`support/TestTokens`, a key pair per test run); `SecurityTest` covers the rules against test-only endpoints. The
+OpenAPI document declares the bearer scheme on the operations that need it.
 
 ## Tests and build
 
@@ -235,6 +295,11 @@ Build-time properties are fixed when the image is built; changing them needs a n
 | `quarkus.stork.catalog-service.service-discovery.hostname` | Fully qualified DNS name of the catalog pods (headless Service) | `catalog-service-headless.rso.svc.cluster.local` | runtime |
 | `quarkus.stork.catalog-service.service-discovery.port` | gRPC port of the catalog pods | `9000` | runtime |
 | `rso.catalog.grpc.deadline` | Deadline of one catalog call attempt | `1s` (`300ms` in tests) | runtime |
+| `quarkus.oidc.auth-server-url` | Keycloak realm URL, env `QUARKUS_OIDC_AUTH_SERVER_URL` | none in prod (`http://localhost:8180/auth/realms/rso-auctions` in dev) | runtime |
+| `quarkus.oidc.token.issuer` | Expected token issuer when it differs from Keycloak's own announcement | as announced by Keycloak | runtime |
+| `rso.auctions.currency` | Currency of all prices | `EUR` | runtime |
+| `rso.auctions.min-duration`, `rso.auctions.max-duration` | Shortest and longest auction | `1h`, `14d` | runtime |
+| `rso.auctions.max-start-delay` | How far ahead an auction may start | `30d` | runtime |
 | `quarkus.hibernate-orm.multitenant` | Multitenancy strategy | `SCHEMA` | build time |
 | `quarkus.http.root-path` | Path prefix of all endpoints, used by the gateway | `/auction` | build time |
 | `quarkus.datasource.db-kind` | Database type | `postgresql` | build time |
@@ -246,8 +311,11 @@ src/main/java/si/fri/rso/auctions/auction
 ├── api            REST resources and SSE (inbound adapters), OpenAPI specs in api/specs
 ├── clients        Clients of other services (outbound adapters): clients/catalog, gRPC
 ├── lib/dto        API data transfer objects
-├── service        Business logic (interfaces + impl)
-├── persistence    Read-model entities and repositories
+├── events         Auction events (what is stored in auction_events)
+├── exceptions     Domain exceptions; exceptions/mappers turns them into error responses
+├── security       Roles, the signed-in user, the tenant-claim check
+├── service        Business logic (interfaces + impl): commands and queries
+├── persistence    Event log, open auctions, read model: entities and repositories
 ├── mappers        Entity ↔ DTO mapping
 └── tenancy        Tenant resolution, schema per tenant, migrations per tenant
 src/main/resources  Configuration; Liquibase migrations in db/changelog

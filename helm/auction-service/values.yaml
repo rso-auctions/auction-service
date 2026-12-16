@@ -23,6 +23,14 @@ config:
   datasource:
     jdbcUrl: ""
     username: auction
+  # Keycloak, realm rso-auctions: the service reads the realm's keys there to check access tokens.
+  oidc:
+    # Realm URL inside the cluster (Keycloak's Service in the same namespace).
+    authServerUrl: http://keycloak:8080/auth/realms/rso-auctions
+    # Issuer (iss) of the tokens, only when it differs from what Keycloak announces at authServerUrl. Keycloak without
+    # a fixed public address (hostname empty) announces its in-cluster URL, while the browser's tokens carry the
+    # gateway's address; with a public address set in Keycloak, leave this empty.
+    issuer: ""
   # catalog-service gRPC. Stork resolves the headless Service (one DNS record per ready pod) and spreads the calls
   # over the pods; the normal Service would pin the HTTP/2 connection to one pod. The ConfigMap turns the Service
   # name into <service>.<release namespace>.svc.<clusterDomain>: Stork's DNS client ignores search domains.

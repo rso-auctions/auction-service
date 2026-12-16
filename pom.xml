@@ -87,6 +87,11 @@
             <groupId>io.quarkus</groupId>
             <artifactId>quarkus-grpc</artifactId>
         </dependency>
+        <!-- Bearer tokens from Keycloak (realm rso-auctions). -->
+        <dependency>
+            <groupId>io.quarkus</groupId>
+            <artifactId>quarkus-oidc</artifactId>
+        </dependency>
         <!-- Client-side discovery and load balancing for the catalog-service gRPC client: Stork resolves the headless
              Service through DNS and spreads calls over the pods. -->
         <dependency>
@@ -126,6 +131,12 @@
         <dependency>
             <groupId>io.rest-assured</groupId>
             <artifactId>rest-assured</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <!-- Signs the access tokens of the tests (TestTokens). -->
+        <dependency>
+            <groupId>io.smallrye</groupId>
+            <artifactId>smallrye-jwt-build</artifactId>
             <scope>test</scope>
         </dependency>
     </dependencies>

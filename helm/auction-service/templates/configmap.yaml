@@ -8,6 +8,10 @@ data:
   RSO_TENANTS_IDS: {{ required "config.tenants is required" .Values.config.tenants | quote }}
   QUARKUS_DATASOURCE_JDBC_URL: {{ required "config.datasource.jdbcUrl is required" .Values.config.datasource.jdbcUrl | quote }}
   QUARKUS_DATASOURCE_USERNAME: {{ .Values.config.datasource.username | quote }}
+  QUARKUS_OIDC_AUTH_SERVER_URL: {{ required "config.oidc.authServerUrl is required" .Values.config.oidc.authServerUrl | quote }}
+  {{- with .Values.config.oidc.issuer }}
+  QUARKUS_OIDC_TOKEN_ISSUER: {{ . | quote }}
+  {{- end }}
   # quarkus.stork.catalog-service.service-discovery.hostname / .port; a fully qualified name (see values.yaml)
   QUARKUS_STORK_CATALOG_SERVICE_SERVICE_DISCOVERY_HOSTNAME: {{ printf "%s.%s.svc.%s" .Values.config.catalog.grpcService .Release.Namespace .Values.config.catalog.clusterDomain | quote }}
   QUARKUS_STORK_CATALOG_SERVICE_SERVICE_DISCOVERY_PORT: {{ .Values.config.catalog.grpcPort | quote }}

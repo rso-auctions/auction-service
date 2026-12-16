@@ -3,6 +3,8 @@ package si.fri.rso.auctions.auction.service.impl;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.transaction.Transactional;
 import java.util.List;
+import java.util.UUID;
+import si.fri.rso.auctions.auction.exceptions.AuctionNotFoundException;
 import si.fri.rso.auctions.auction.lib.dto.AuctionSummary;
 import si.fri.rso.auctions.auction.mappers.AuctionSummaryMapper;
 import si.fri.rso.auctions.auction.persistence.AuctionSummaryRepository;
@@ -28,5 +30,13 @@ public class AuctionQueryServiceImpl implements AuctionQueryService {
   @Override
   public List<AuctionSummary> getAll() {
     return auctionSummaryMapper.toDtos(auctionSummaryRepository.listAllForDisplay());
+  }
+
+  @Override
+  public AuctionSummary get(UUID id) {
+    return auctionSummaryRepository
+        .findByIdOptional(id)
+        .map(auctionSummaryMapper::toDto)
+        .orElseThrow(AuctionNotFoundException::new);
   }
 }
