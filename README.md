@@ -326,6 +326,20 @@ their `max`, not their `sum`. No tag holds an auction or user id: each value of 
 Percentiles come from histogram buckets ([`HistogramConfig`](src/main/java/si/fri/rso/auctions/auction/metrics/HistogramConfig.java)),
 which can be added up over the replicas.
 
+## Logging
+
+Outside dev mode and tests every log line is a JSON object on the console, collected into Loki
+([`platform`](https://github.com/rso-auctions/platform#logs-and-alerts)). Its `mdc` holds what
+[`LogContext`](src/main/java/si/fri/rso/auctions/auction/logging/LogContext.java) knows about the current work:
+
+- `tenant`, set wherever the current tenant is set, also outside requests;
+- `requestId`, the gateway's `X-Request-Id`. A request without a valid one gets a new id. It is also in the answer.
+
+The id goes on to catalog-service in the gRPC metadata `x-request-id`, so one id finds the request in both services.
+Alerts look for the text of three lines: the open circuit breaker (`CatalogClient`), events that cannot be published
+(`EventRelay`, once that has lasted 2 minutes) and `OutOfMemoryError` from the JVM. Change the rule in `platform`
+together with the line.
+
 ## Data model
 
 | Table | Content |
@@ -605,6 +619,7 @@ src/main/java/si/fri/rso/auctions/auction
 ├── api            REST resources and SSE (inbound adapters), OpenAPI specs in api/specs
 ├── clients        Clients of other services (outbound adapters): clients/catalog, gRPC
 ├── lifecycle      Starts and ends auctions on time
+├── logging        Tenant and request id for every log line
 ├── lib/dto        API data transfer objects
 ├── domain         The auction and its bidding rules (aggregate), without any framework
 ├── events         Auction events (what is stored in auction_events)

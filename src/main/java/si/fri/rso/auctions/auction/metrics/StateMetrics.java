@@ -12,6 +12,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicReference;
 import org.jboss.logging.Logger;
 import si.fri.rso.auctions.auction.live.LiveAuctions;
+import si.fri.rso.auctions.auction.logging.LogContext;
 import si.fri.rso.auctions.auction.tenancy.TenantRegistry;
 import si.fri.rso.auctions.auction.tenancy.TenantScope;
 
@@ -51,32 +52,38 @@ public class StateMetrics {
   @Scheduled(every = "15s", concurrentExecution = Scheduled.ConcurrentExecution.SKIP)
   public void refresh() {
     for (String tenant : tenants.ids()) {
-      try {
-        tenantScope.run(
-            tenant,
-            () ->
-                QuarkusTransaction.requiringNew()
-                    .run(
-                        () -> {
-                          set(
-                              "auction.active",
-                              tenant,
-                              count("select count(*) from auction_summaries where status = 'ACTIVE'"));
-                          set(
-                              "auction.events.unpublished",
-                              tenant,
-                              count("select count(*) from auction_events where published_at is null"));
-                        }));
-        if (failing.remove(tenant)) {
-          LOG.infof("Tenant %s: metrics are read again", tenant);
-        }
-      } catch (RuntimeException e) {
-        // No value instead of the last one, which would look current: a frozen 0 says that all is well.
-        set("auction.active", tenant, Double.NaN);
-        set("auction.events.unpublished", tenant, Double.NaN);
-        if (failing.add(tenant)) {
-          LOG.warnf("Tenant %s: metrics cannot be read from the database: %s", tenant, e);
-        }
+      try (var _ = LogContext.withTenant(tenant)) {
+        read(tenant);
+      }
+    }
+  }
+
+  private void read(String tenant) {
+    try {
+      tenantScope.run(
+          tenant,
+          () ->
+              QuarkusTransaction.requiringNew()
+                  .run(
+                      () -> {
+                        set(
+                            "auction.active",
+                            tenant,
+                            count("select count(*) from auction_summaries where status = 'ACTIVE'"));
+                        set(
+                            "auction.events.unpublished",
+                            tenant,
+                            count("select count(*) from auction_events where published_at is null"));
+                      }));
+      if (failing.remove(tenant)) {
+        LOG.infof("Tenant %s: metrics are read again", tenant);
+      }
+    } catch (RuntimeException e) {
+      // No value instead of the last one, which would look current: a frozen 0 says that all is well.
+      set("auction.active", tenant, Double.NaN);
+      set("auction.events.unpublished", tenant, Double.NaN);
+      if (failing.add(tenant)) {
+        LOG.warnf("Tenant %s: metrics cannot be read from the database: %s", tenant, e);
       }
     }
   }

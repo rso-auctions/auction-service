@@ -1,6 +1,7 @@
 package si.fri.rso.auctions.auction.tenancy;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import io.agroal.api.AgroalDataSource;
@@ -11,10 +12,12 @@ import jakarta.inject.Inject;
 import java.sql.SQLException;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import org.jboss.logging.MDC;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import si.fri.rso.auctions.auction.lib.dto.AuctionPage;
 import si.fri.rso.auctions.auction.lib.dto.AuctionQuery;
+import si.fri.rso.auctions.auction.logging.LogContext;
 import si.fri.rso.auctions.auction.service.AuctionQueryService;
 import si.fri.rso.auctions.auction.support.AuctionSummaryRows;
 
@@ -42,6 +45,15 @@ class TenantScopeTest {
     assertEquals(1, tech.totalCount());
     assertEquals("Samo tech", tech.items().getFirst().title());
     assertEquals(0, tenantScope.call("avto", () -> auctionQueryService.find(ALL)).totalCount());
+  }
+
+  @Test
+  void logLinesHaveTheTenantOnlyInside() {
+    try (var _ = LogContext.withTenant("avto")) {
+      assertEquals("tech", tenantScope.call("tech", () -> MDC.get(LogContext.TENANT)));
+      assertEquals("avto", MDC.get(LogContext.TENANT));
+    }
+    assertNull(MDC.get(LogContext.TENANT));
   }
 
   @Test

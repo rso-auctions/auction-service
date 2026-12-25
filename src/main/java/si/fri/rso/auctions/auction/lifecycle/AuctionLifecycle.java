@@ -13,6 +13,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import org.jboss.logging.Logger;
 import si.fri.rso.auctions.auction.domain.Auction;
 import si.fri.rso.auctions.auction.events.AuctionEvent;
+import si.fri.rso.auctions.auction.logging.LogContext;
 import si.fri.rso.auctions.auction.persistence.AuctionStore;
 import si.fri.rso.auctions.auction.persistence.AuctionStore.StoredAuction;
 import si.fri.rso.auctions.auction.persistence.Constraints;
@@ -72,20 +73,26 @@ public class AuctionLifecycle {
   /** Starts and ends what is due, for every tenant. A failure of one auction or tenant does not hold up the others. */
   public void run() {
     for (String tenant : tenants.ids()) {
-      try {
-        List<UUID> due =
-            tenantScope.call(
-                tenant, () -> QuarkusTransaction.requiringNew().call(() -> openAuctions.dueIds(now(), BATCH)));
-        for (UUID auctionId : due) {
-          tenantScope.run(tenant, () -> advanceSafely(tenant, auctionId));
-        }
-        if (failing.remove(tenant)) {
-          LOG.infof("Tenant %s: auctions start and end again", tenant);
-        }
-      } catch (Exception e) {
-        if (failing.add(tenant)) {
-          LOG.errorf(e, "Tenant %s: due auctions cannot be read; trying again every run", tenant);
-        }
+      try (var _ = LogContext.withTenant(tenant)) {
+        run(tenant);
+      }
+    }
+  }
+
+  private void run(String tenant) {
+    try {
+      List<UUID> due =
+          tenantScope.call(
+              tenant, () -> QuarkusTransaction.requiringNew().call(() -> openAuctions.dueIds(now(), BATCH)));
+      for (UUID auctionId : due) {
+        tenantScope.run(tenant, () -> advanceSafely(tenant, auctionId));
+      }
+      if (failing.remove(tenant)) {
+        LOG.infof("Tenant %s: auctions start and end again", tenant);
+      }
+    } catch (Exception e) {
+      if (failing.add(tenant)) {
+        LOG.errorf(e, "Tenant %s: due auctions cannot be read; trying again every run", tenant);
       }
     }
   }

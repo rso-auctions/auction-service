@@ -15,6 +15,7 @@ import org.eclipse.microprofile.faulttolerance.Fallback;
 import org.eclipse.microprofile.faulttolerance.Retry;
 import org.eclipse.microprofile.faulttolerance.exceptions.CircuitBreakerOpenException;
 import org.jboss.logging.Logger;
+import si.fri.rso.auctions.auction.logging.LogContext;
 import si.fri.rso.auctions.auction.tenancy.TenantContext;
 import si.fri.rso.auctions.contracts.catalog.v1.CatalogServiceGrpc.CatalogServiceBlockingStub;
 import si.fri.rso.auctions.contracts.catalog.v1.GetItemForAuctionRequest;
@@ -50,6 +51,9 @@ public class CatalogClient {
   private static final Logger LOG = Logger.getLogger(CatalogClient.class);
   private static final Metadata.Key<String> TENANT_HEADER =
       Metadata.Key.of("x-tenant-id", Metadata.ASCII_STRING_MARSHALLER);
+  /** The HTTP request's id, so its log lines in catalog-service can be found, too. */
+  private static final Metadata.Key<String> REQUEST_ID_HEADER =
+      Metadata.Key.of("x-request-id", Metadata.ASCII_STRING_MARSHALLER);
 
   private final CatalogServiceBlockingStub stub;
   private final TenantContext tenantContext;
@@ -86,6 +90,9 @@ public class CatalogClient {
         tenantContext.getTenantId().orElseThrow(() -> new IllegalStateException("No tenant for the catalog call."));
     Metadata headers = new Metadata();
     headers.put(TENANT_HEADER, tenantId);
+    if (LogContext.requestId() != null) {
+      headers.put(REQUEST_ID_HEADER, LogContext.requestId());
+    }
     try {
       ItemForAuction item =
           stub.withInterceptors(MetadataUtils.newAttachHeadersInterceptor(headers))
@@ -100,6 +107,9 @@ public class CatalogClient {
 
   /** The fallback: fail fast with one exception type, whatever went wrong on the way (kept as the cause). */
   CatalogItem catalogUnavailable(UUID itemId, Throwable cause) {
+    if (cause instanceof CircuitBreakerOpenException) {
+      LOG.warn("catalog-service is not called: circuit breaker open"); // an alert looks for this line (platform)
+    }
     throw new CatalogUnavailableException("catalog-service is unavailable, try again later.", cause);
   }
 

@@ -4,6 +4,7 @@ import io.quarkus.arc.Arc;
 import io.quarkus.arc.ManagedContext;
 import jakarta.enterprise.context.ApplicationScoped;
 import java.util.function.Supplier;
+import si.fri.rso.auctions.auction.logging.LogContext;
 
 /**
  * Runs code as a given tenant outside an HTTP request, e.g. in NATS consumers or gRPC handlers, where {@link
@@ -36,14 +37,16 @@ public class TenantScope {
       requestContext.activate();
     }
     String previousTenantId = tenantContext.getTenantId().orElse(null);
-    try {
-      tenantContext.setTenantId(tenantId);
-      return action.get();
-    } finally {
-      if (activatedHere) {
-        requestContext.terminate();
-      } else {
-        tenantContext.setTenantId(previousTenantId);
+    try (var _ = LogContext.withTenant(tenantId)) {
+      try {
+        tenantContext.setTenantId(tenantId);
+        return action.get();
+      } finally {
+        if (activatedHere) {
+          requestContext.terminate();
+        } else {
+          tenantContext.setTenantId(previousTenantId);
+        }
       }
     }
   }

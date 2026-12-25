@@ -12,13 +12,13 @@ import jakarta.persistence.EntityManager;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.UUID;
 import org.eclipse.microprofile.config.inject.ConfigProperty;
 import org.jboss.logging.Logger;
+import si.fri.rso.auctions.auction.logging.LogContext;
 import si.fri.rso.auctions.auction.tenancy.TenantRegistry;
 import si.fri.rso.auctions.auction.tenancy.TenantScope;
 
@@ -64,8 +64,8 @@ public class EventRelay {
   private final int batchSize;
 
   private volatile boolean streamReady;
-  /** Tenants whose last batch failed (and "stream" for the stream itself): each outage is logged once. */
-  private final Set<String> failing = ConcurrentHashMap.newKeySet();
+  /** Tenants whose last batch failed, and "stream" for the stream itself. */
+  private final Outages outages = new Outages();
 
   public EventRelay(
       NatsConnection nats,
@@ -103,34 +103,50 @@ public class EventRelay {
     }
     int published = 0;
     for (String tenant : tenants.ids()) {
-      try {
-        Batch batch;
-        do {
-          batch = tenantScope.call(tenant, () -> QuarkusTransaction.requiringNew().call(() -> publishBatch(tenant)));
-          published += batch.published();
-          // Thrown only now, after the transaction committed the events that were acknowledged before it.
-          if (batch.failure() != null) {
-            throw batch.failure();
-          }
-        } while (batch.published() == batchSize);
-        recovered(tenant);
-      } catch (Exception e) {
-        failed(tenant, e);
-        // The stream may have been deleted or changed: check it again before the next tick publishes.
-        streamReady = false;
+      try (var _ = LogContext.withTenant(tenant)) {
+        published += publishPending(tenant);
       }
     }
     return published;
   }
 
-  private void failed(String key, Exception e) {
-    if (failing.add(key)) {
-      LOG.warnf("Events (%s) cannot be published now (%s); they wait in the event log", key, String.valueOf(e));
+  private int publishPending(String tenant) {
+    int published = 0;
+    try {
+      Batch batch;
+      do {
+        batch = tenantScope.call(tenant, () -> QuarkusTransaction.requiringNew().call(() -> publishBatch(tenant)));
+        published += batch.published();
+        // Thrown only now, after the transaction committed the events that were acknowledged before it.
+        if (batch.failure() != null) {
+          throw batch.failure();
+        }
+      } while (batch.published() == batchSize);
+      recovered(tenant);
+    } catch (Exception e) {
+      failed(tenant, e);
+      // The stream may have been deleted or changed: check it again before the next tick publishes.
+      streamReady = false;
     }
+    return published;
+  }
+
+  private void failed(String key, Exception e) {
+    outages
+        .failed(key, Instant.now())
+        .ifPresent(
+            lasting -> {
+              if (lasting.isZero()) {
+                LOG.warnf("Events (%s) cannot be published now (%s); they wait in the event log", key, e);
+              } else {
+                // An alert looks for "have waited for NATS" (platform repository, monitoring/alerting).
+                LOG.warnf("Events (%s) have waited for NATS for %d minutes (%s)", key, lasting.toMinutes(), e);
+              }
+            });
   }
 
   private void recovered(String key) {
-    if (failing.remove(key)) {
+    if (outages.recovered(key)) {
       LOG.infof("Publishing events (%s) works again", key);
     }
   }
