@@ -282,7 +282,7 @@ insert order, not commit order: an event committed late with a smaller position 
 
 | Situation | What happens |
 | --- | --- |
-| NATS down or slow, also when the service starts | the service starts and serves its API (the connection opens in the background), the request still succeeds (`201`), the event waits in the log, a warning is logged once per outage; when NATS is back, the next tick publishes it (Docker Compose: published within a second, catalog updated after its consumer pulled again) |
+| NATS down or slow, also when the service starts | the service starts and serves its API (the connection opens in the background), the request still succeeds (`201`), the event waits in the log, a warning is logged at once and, from the second minute on, every minute; when NATS is back, the next tick publishes it (Docker Compose: published within a second, catalog updated after its consumer pulled again) |
 | crash after the publish, before `published_at` | the event is published again: JetStream drops a repeat with the same `Nats-Msg-Id` within its duplicate window (2 min), and consumers are idempotent for a later one |
 | events of two tenants | separate transactions per tenant, in each tenant's schema; one tenant's failure does not stop the others |
 | stream deleted | after the next failure the relay creates it again |
@@ -619,6 +619,7 @@ src/main/java/si/fri/rso/auctions/auction
 ├── api            REST resources and SSE (inbound adapters), OpenAPI specs in api/specs
 ├── clients        Clients of other services (outbound adapters): clients/catalog, gRPC
 ├── lifecycle      Starts and ends auctions on time
+├── metrics        The service's own Prometheus metrics
 ├── logging        Tenant and request id for every log line
 ├── lib/dto        API data transfer objects
 ├── domain         The auction and its bidding rules (aggregate), without any framework
