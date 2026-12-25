@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog
+                   https://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-latest.xsd">
+
+    <!-- The item page looks up the item's auction (GET /auctions?itemId=...). -->
+    <changeSet id="20261225-3" author="rso-auctions">
+        <createIndex tableName="auction_summaries" indexName="ix_auction_summaries_item_id">
+            <column name="item_id"/>
+        </createIndex>
+    </changeSet>
+</databaseChangeLog>

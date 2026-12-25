@@ -42,7 +42,7 @@ Useful endpoints:
 
 | Endpoint | Purpose |
 | --- | --- |
-| `GET /auction/api/v1/auctions` | All auctions of the tenant: active first, then scheduled, ended, cancelled; soonest end first |
+| `GET /auction/api/v1/auctions` | The tenant's auctions, a page at a time ([API](#api)) |
 | `/auction/q/health/live` | Liveness probe |
 | `/auction/q/health/ready` | Readiness probe |
 | `/auction/q/openapi` | OpenAPI document |
@@ -59,7 +59,7 @@ curl -H 'X-Tenant-Id: avto' http://localhost:8082/auction/api/v1/auctions
 
 | Method and path | Who | What |
 | --- | --- | --- |
-| `GET /auction/api/v1/auctions` | anyone | all auctions of the tenant: active first, then scheduled, ended, cancelled; soonest end first |
+| `GET /auction/api/v1/auctions` | anyone | one page of the tenant's auctions: active first, then scheduled (soonest end first), then ended and cancelled (latest end first). Optional `status`, `itemId`, `page` (from 0) and `size` (default 20, at most 100). Answer: `{"items": […], "page", "size", "totalCount", "totalPages", "hasNext"}` |
 | `GET /auction/api/v1/auctions/{id}` | anyone | one auction; `404 AUCTION_NOT_FOUND` for another tenant's or an unknown id |
 | `GET /auction/api/v1/rules` | anyone | the tenant's rules in force (durations, scheduling on or off, bid increments, version; [Configuration](#configuration)) |
 | `POST /auction/api/v1/auctions` | role `seller` | put an approved item up for auction; `201` with `Location` |
@@ -303,7 +303,7 @@ The same model as in [catalog-service](https://github.com/rso-auctions/catalog-s
 - `SchemaTenantResolver` points Hibernate at the tenant's schema. Without a tenant the query fails; it never falls
   back to a shared schema.
 - `TenantScope` sets the tenant for code that does not run in an HTTP request (NATS consumers, gRPC calls, the
-  auction scheduler): `tenantScope.call("avto", () -> auctionQueryService.getAll())`.
+  auction scheduler): `tenantScope.call("avto", () -> auctionQueryService.get(id))`.
 - `TenantSchemaMigrator` creates every tenant's schema on startup and applies the Liquibase changelog to it, under
   a PostgreSQL advisory lock so several pods can start at once. Quarkus' own `migrate-at-start` only covers the
   default schema, so it is disabled. Raw JDBC must name the schema in table names (`tenant_avto.auction_summaries`).

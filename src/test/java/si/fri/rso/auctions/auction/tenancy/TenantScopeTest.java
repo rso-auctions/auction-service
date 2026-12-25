@@ -11,16 +11,18 @@ import jakarta.inject.Inject;
 import java.sql.SQLException;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
-import java.util.List;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
-import si.fri.rso.auctions.auction.lib.dto.AuctionSummary;
+import si.fri.rso.auctions.auction.lib.dto.AuctionPage;
+import si.fri.rso.auctions.auction.lib.dto.AuctionQuery;
 import si.fri.rso.auctions.auction.service.AuctionQueryService;
 import si.fri.rso.auctions.auction.support.AuctionSummaryRows;
 
 /** The path NATS consumers and gRPC handlers will take: no HTTP request, tenant set by {@link TenantScope}. */
 @QuarkusTest
 class TenantScopeTest {
+
+  private static final AuctionQuery ALL = new AuctionQuery(null, null, 0, 20);
 
   @Inject TenantScope tenantScope;
   @Inject AuctionQueryService auctionQueryService;
@@ -36,15 +38,15 @@ class TenantScopeTest {
   void runsServiceAsTenantWithoutHttpRequest() throws SQLException {
     AuctionSummaryRows.insert(dataSource, "tech", "Samo tech", "ACTIVE", Instant.now().plus(1, ChronoUnit.DAYS));
 
-    List<AuctionSummary> tech = tenantScope.call("tech", () -> auctionQueryService.getAll());
-    assertEquals(1, tech.size());
-    assertEquals("Samo tech", tech.getFirst().title());
-    assertEquals(0, tenantScope.call("avto", () -> auctionQueryService.getAll()).size());
+    AuctionPage tech = tenantScope.call("tech", () -> auctionQueryService.find(ALL));
+    assertEquals(1, tech.totalCount());
+    assertEquals("Samo tech", tech.items().getFirst().title());
+    assertEquals(0, tenantScope.call("avto", () -> auctionQueryService.find(ALL)).totalCount());
   }
 
   @Test
   void rejectsUnknownTenant() {
-    assertThrows(UnknownTenantException.class, () -> tenantScope.call("unknown", auctionQueryService::getAll));
+    assertThrows(UnknownTenantException.class, () -> tenantScope.call("unknown", () -> auctionQueryService.find(ALL)));
   }
 
   @Test
@@ -52,7 +54,7 @@ class TenantScopeTest {
     ManagedContext requestContext = Arc.container().requestContext();
     requestContext.activate();
     try {
-      assertThrows(RuntimeException.class, () -> auctionQueryService.getAll());
+      assertThrows(RuntimeException.class, () -> auctionQueryService.find(ALL));
     } finally {
       requestContext.terminate();
     }

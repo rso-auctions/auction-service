@@ -402,9 +402,9 @@ class AuctionSchedulingTest {
     given().header(TenantRequestFilter.TENANT_HEADER, "tech").get("/api/v1/auctions/" + id)
         .then().statusCode(404).body("code", is("AUCTION_NOT_FOUND"));
     given().header(TenantRequestFilter.TENANT_HEADER, "avto").get("/api/v1/auctions")
-        .then().statusCode(200).body("id", hasItem(id));
+        .then().statusCode(200).body("items.id", hasItem(id));
     given().header(TenantRequestFilter.TENANT_HEADER, "tech").get("/api/v1/auctions")
-        .then().statusCode(200).body("id", not(hasItem(id)));
+        .then().statusCode(200).body("items.id", not(hasItem(id)));
   }
 
   @Test

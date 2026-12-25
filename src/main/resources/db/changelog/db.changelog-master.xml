@@ -9,4 +9,5 @@
     <include file="db.20261217.event-relay.xml" relativeToChangelogFile="true"/>
     <include file="db.20261225.bidding.xml" relativeToChangelogFile="true"/>
     <include file="db.20261225.auction-end.xml" relativeToChangelogFile="true"/>
+    <include file="db.20261225.auction-list.xml" relativeToChangelogFile="true"/>
 </databaseChangeLog>

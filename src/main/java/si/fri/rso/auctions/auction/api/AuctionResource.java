@@ -9,6 +9,8 @@ import java.util.UUID;
 import org.jboss.resteasy.reactive.RestResponse;
 import si.fri.rso.auctions.auction.api.specs.AuctionApiSpec;
 import si.fri.rso.auctions.auction.lib.dto.AuctionCreateRequest;
+import si.fri.rso.auctions.auction.lib.dto.AuctionPage;
+import si.fri.rso.auctions.auction.lib.dto.AuctionQuery;
 import si.fri.rso.auctions.auction.lib.dto.AuctionSummary;
 import si.fri.rso.auctions.auction.lib.dto.BidRequest;
 import si.fri.rso.auctions.auction.lib.dto.BidResult;
@@ -20,8 +22,7 @@ import si.fri.rso.auctions.auction.service.BiddingService;
 
 /**
  * REST resource implementing {@link AuctionApiSpec}. Reading is public; scheduling needs the role seller, bidding the
- * role bidder. The
- * methods return plain values, so they run on a worker thread, which the blocking catalog-service client needs.
+ * role bidder. The methods return plain values, so they run on a worker thread, which the blocking catalog-service client needs.
  */
 public class AuctionResource implements AuctionApiSpec {
 
@@ -41,8 +42,8 @@ public class AuctionResource implements AuctionApiSpec {
   }
 
   @Override
-  public List<AuctionSummary> getAll() {
-    return auctionQueryService.getAll();
+  public AuctionPage find(AuctionQuery query) {
+    return auctionQueryService.find(query);
   }
 
   @Override

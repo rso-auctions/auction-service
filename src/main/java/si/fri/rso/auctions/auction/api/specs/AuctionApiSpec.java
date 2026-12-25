@@ -2,6 +2,7 @@ package si.fri.rso.auctions.auction.api.specs;
 
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
+import jakarta.ws.rs.BeanParam;
 import jakarta.ws.rs.Consumes;
 import jakarta.ws.rs.GET;
 import jakarta.ws.rs.POST;
@@ -22,6 +23,8 @@ import org.eclipse.microprofile.openapi.annotations.tags.Tag;
 import org.jboss.resteasy.reactive.RestResponse;
 import si.fri.rso.auctions.auction.api.specs.common.TenantApiResponses;
 import si.fri.rso.auctions.auction.lib.dto.AuctionCreateRequest;
+import si.fri.rso.auctions.auction.lib.dto.AuctionPage;
+import si.fri.rso.auctions.auction.lib.dto.AuctionQuery;
 import si.fri.rso.auctions.auction.lib.dto.AuctionSummary;
 import si.fri.rso.auctions.auction.lib.dto.BidRequest;
 import si.fri.rso.auctions.auction.lib.dto.BidResult;
@@ -40,18 +43,25 @@ public interface AuctionApiSpec {
   @Operation(
       summary = "List auctions",
       description =
-          "Returns all auctions: active first, then scheduled, ended and cancelled; within each status the one"
-              + " ending soonest first.")
-  @TenantApiResponses
+          "Returns one page of the auctions: active first, then scheduled, each soonest end first; then ended and"
+              + " cancelled, the latest end first.")
   @APIResponse(
       responseCode = "200",
-      description = "All auctions",
+      description = "One page; empty if the page is past the last one",
       content =
-          @Content(
-              mediaType = MediaType.APPLICATION_JSON,
-              schema = @Schema(type = SchemaType.ARRAY, implementation = AuctionSummary.class)))
+          @Content(mediaType = MediaType.APPLICATION_JSON, schema = @Schema(implementation = AuctionPage.class)))
+  @APIResponse(
+      responseCode = "400",
+      description =
+          "Page or size out of range (VALIDATION_FAILED), or missing or unknown tenant (TENANT_MISSING,"
+              + " TENANT_UNKNOWN)",
+      content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
+  @APIResponse(
+      responseCode = "404",
+      description = "A query parameter that is no number, UUID or known status (NOT_FOUND)",
+      content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
   @GET
-  List<AuctionSummary> getAll();
+  AuctionPage find(@Valid @BeanParam AuctionQuery query);
 
   @Operation(summary = "Get an auction")
   @TenantApiResponses

@@ -1,5 +1,6 @@
 package si.fri.rso.auctions.auction.service.impl;
 
+import io.quarkus.hibernate.orm.panache.PanacheQuery;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.transaction.Transactional;
 import java.util.List;
@@ -9,6 +10,8 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import si.fri.rso.auctions.auction.exceptions.AuctionNotFoundException;
+import si.fri.rso.auctions.auction.lib.dto.AuctionPage;
+import si.fri.rso.auctions.auction.lib.dto.AuctionQuery;
 import si.fri.rso.auctions.auction.lib.dto.AuctionSummary;
 import si.fri.rso.auctions.auction.lib.dto.BidView;
 import si.fri.rso.auctions.auction.lib.dto.MyBid;
@@ -19,6 +22,7 @@ import si.fri.rso.auctions.auction.persistence.AuctionBidderRepository;
 import si.fri.rso.auctions.auction.persistence.AuctionSummaryRepository;
 import si.fri.rso.auctions.auction.persistence.models.AuctionBidderEntity;
 import si.fri.rso.auctions.auction.persistence.models.AuctionSummaryEntity;
+import si.fri.rso.auctions.auction.persistence.models.AuctionSummaryStatus;
 import si.fri.rso.auctions.auction.rules.AuctionRules;
 import si.fri.rso.auctions.auction.rules.RulesRegistry;
 import si.fri.rso.auctions.auction.service.AuctionQueryService;
@@ -62,8 +66,20 @@ public class AuctionQueryServiceImpl implements AuctionQueryService {
   }
 
   @Override
-  public List<AuctionSummary> getAll() {
-    return auctionSummaryMapper.toDtos(auctionSummaryRepository.listAllForDisplay(), rules());
+  public AuctionPage find(AuctionQuery query) {
+    AuctionSummaryStatus status =
+        query.status() == null ? null : AuctionSummaryStatus.valueOf(query.status().name());
+    PanacheQuery<AuctionSummaryEntity> found =
+        auctionSummaryRepository.findForDisplay(status, query.itemId()).page(query.page(), query.size());
+    long totalCount = found.count();
+    int totalPages = Math.toIntExact((totalCount + query.size() - 1) / query.size());
+    return new AuctionPage(
+        auctionSummaryMapper.toDtos(found.list(), rules()),
+        query.page(),
+        query.size(),
+        totalCount,
+        totalPages,
+        query.page() + 1 < totalPages);
   }
 
   @Override

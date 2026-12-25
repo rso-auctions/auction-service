@@ -3,6 +3,7 @@ package si.fri.rso.auctions.auction.tenancy;
 import static io.restassured.RestAssured.given;
 import static org.hamcrest.Matchers.contains;
 import static org.hamcrest.Matchers.hasSize;
+import static org.hamcrest.Matchers.is;
 
 import io.agroal.api.AgroalDataSource;
 import io.quarkus.test.junit.QuarkusTest;
@@ -37,7 +38,7 @@ class TenantIsolationTest {
         .get("/api/v1/auctions")
         .then()
         .statusCode(200)
-        .body("title", contains("Samo tech"));
+        .body("items.title", contains("Samo tech"));
 
     given()
         .header(TenantRequestFilter.TENANT_HEADER, "avto")
@@ -45,6 +46,6 @@ class TenantIsolationTest {
         .get("/api/v1/auctions")
         .then()
         .statusCode(200)
-        .body("$", hasSize(0));
+        .body("items", hasSize(0)).body("totalCount", is(0));
   }
 }
