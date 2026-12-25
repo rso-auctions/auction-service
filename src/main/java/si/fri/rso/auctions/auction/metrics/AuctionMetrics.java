@@ -68,10 +68,10 @@ public class AuctionMetrics {
     return registry.counter("auction.bid.conflicts", "tenant", tenant);
   }
 
-  /** Times rebuilding an auction from its events, the part of a bid that grows with the length of the stream. */
+  /** Times rebuilding an auction: its snapshot and the events after it. */
   public <T> T timeReplay(String tenant, Supplier<T> replay) {
     return Timer.builder("auction.replay")
-        .description("Reading an auction's events and rebuilding it from them, per bid attempt")
+        .description("Rebuilding an auction from its snapshot and later events, per bid attempt")
         .tag("tenant", tenant)
         .register(registry)
         .record(replay);

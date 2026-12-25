@@ -5,9 +5,8 @@ import io.micrometer.core.instrument.config.MeterFilter;
 import io.micrometer.core.instrument.distribution.DistributionStatisticConfig;
 import jakarta.enterprise.inject.Produces;
 import jakarta.inject.Singleton;
-import java.time.Duration;
 import java.util.Set;
-import java.util.stream.Stream;
+import java.util.stream.DoubleStream;
 
 /**
  * Buckets for the timers whose percentiles the dashboards show. Percentiles must come from buckets: a p95 that each
@@ -20,8 +19,8 @@ public class HistogramConfig {
   private static final Set<String> TIMERS = Set.of("http.server.requests", "auction.replay");
 
   private static final double[] BUCKETS =
-      Stream.of(5, 10, 25, 50, 100, 250, 500, 1000, 2500, 5000, 10_000, 30_000)
-          .mapToDouble(ms -> Duration.ofMillis(ms).toNanos())
+      DoubleStream.of(1, 2.5, 5, 10, 25, 50, 100, 250, 500, 1000, 2500, 5000, 10_000, 30_000)
+          .map(ms -> ms * 1_000_000) // timers count in nanoseconds
           .toArray();
 
   @Produces

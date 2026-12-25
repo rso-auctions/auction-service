@@ -13,7 +13,8 @@ import java.util.concurrent.ConcurrentHashMap;
 import org.jboss.logging.Logger;
 import si.fri.rso.auctions.auction.domain.Auction;
 import si.fri.rso.auctions.auction.events.AuctionEvent;
-import si.fri.rso.auctions.auction.persistence.AuctionEventRepository;
+import si.fri.rso.auctions.auction.persistence.AuctionStore;
+import si.fri.rso.auctions.auction.persistence.AuctionStore.StoredAuction;
 import si.fri.rso.auctions.auction.persistence.Constraints;
 import si.fri.rso.auctions.auction.persistence.OpenAuctionRepository;
 import si.fri.rso.auctions.auction.persistence.models.OpenAuctionEntity;
@@ -41,7 +42,7 @@ public class AuctionLifecycle {
   private final TenantRegistry tenants;
   private final TenantScope tenantScope;
   private final OpenAuctionRepository openAuctions;
-  private final AuctionEventRepository eventRepository;
+  private final AuctionStore store;
   private final AuctionProjection projection;
 
   /** Tenants whose due auctions could not be read in the last run: an outage is logged once, not every second. */
@@ -51,12 +52,12 @@ public class AuctionLifecycle {
       TenantRegistry tenants,
       TenantScope tenantScope,
       OpenAuctionRepository openAuctions,
-      AuctionEventRepository eventRepository,
+      AuctionStore store,
       AuctionProjection projection) {
     this.tenants = tenants;
     this.tenantScope = tenantScope;
     this.openAuctions = openAuctions;
-    this.eventRepository = eventRepository;
+    this.store = store;
     this.projection = projection;
   }
 
@@ -107,11 +108,12 @@ public class AuctionLifecycle {
     if (open == null) {
       return; // another replica has it, or has just finished with it
     }
-    Auction auction = Auction.from(eventRepository.load(auctionId));
+    StoredAuction stored = store.find(auctionId).orElseThrow();
+    Auction auction = stored.auction();
 
     List<AuctionEvent> happened = new ArrayList<>();
-    auction.start(now).ifPresent(event -> record(auction, event, now, happened));
-    auction.end(now).ifPresent(event -> record(auction, event, now, happened));
+    auction.start(now).ifPresent(event -> record(stored, event, now, happened));
+    auction.end(now).ifPresent(event -> record(stored, event, now, happened));
 
     if (auction.isEnded() && !auction.isSold()) {
       openAuctions.delete(open); // the item may be auctioned again
@@ -121,10 +123,9 @@ public class AuctionLifecycle {
     happened.forEach(event -> LOG.infof("Auction %s of tenant %s: %s", auctionId, tenant, event.type()));
   }
 
-  private void record(Auction auction, AuctionEvent event, Instant now, List<AuctionEvent> happened) {
-    auction.apply(event);
-    eventRepository.append(auction.id(), auction.version(), event, now);
-    projection.apply(event, auction.version(), now);
+  private void record(StoredAuction stored, AuctionEvent event, Instant now, List<AuctionEvent> happened) {
+    store.append(stored, event, now);
+    projection.apply(event, stored.auction().version(), now);
     happened.add(event);
   }
 

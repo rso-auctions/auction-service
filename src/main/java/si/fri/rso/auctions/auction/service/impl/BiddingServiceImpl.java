@@ -5,13 +5,11 @@ import jakarta.enterprise.context.ApplicationScoped;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
-import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
 import org.eclipse.microprofile.config.inject.ConfigProperty;
 import org.jboss.logging.Logger;
 import si.fri.rso.auctions.auction.domain.Auction;
-import si.fri.rso.auctions.auction.events.AuctionEvent;
 import si.fri.rso.auctions.auction.events.BidPlaced;
 import si.fri.rso.auctions.auction.exceptions.AuctionNotActiveException;
 import si.fri.rso.auctions.auction.exceptions.AuctionNotFoundException;
@@ -19,7 +17,8 @@ import si.fri.rso.auctions.auction.exceptions.BidConflictException;
 import si.fri.rso.auctions.auction.lib.dto.BidRequest;
 import si.fri.rso.auctions.auction.lib.dto.BidResult;
 import si.fri.rso.auctions.auction.mappers.BidMapper;
-import si.fri.rso.auctions.auction.persistence.AuctionEventRepository;
+import si.fri.rso.auctions.auction.persistence.AuctionStore;
+import si.fri.rso.auctions.auction.persistence.AuctionStore.StoredAuction;
 import si.fri.rso.auctions.auction.persistence.Constraints;
 import si.fri.rso.auctions.auction.projections.AuctionProjection;
 import si.fri.rso.auctions.auction.exceptions.BidTooLowException;
@@ -34,7 +33,7 @@ import si.fri.rso.auctions.auction.tenancy.TenantContext;
 
 /**
  * Default implementation of {@link BiddingService}. One attempt is one transaction: rebuild the auction from its
- * events, let it decide, append the event as the next version, update the read models.
+ * events (the latest ones, on top of a snapshot), let it decide, append the event as the next version, update the read models.
  *
  * <p>Two bids at the same moment both read version n and both try to append n + 1. The unique (stream_id, version)
  * lets one through; the other starts again on the new state, where its bid may still lead, or be too low by now. No
@@ -45,7 +44,7 @@ public class BiddingServiceImpl implements BiddingService {
 
   private static final Logger LOG = Logger.getLogger(BiddingServiceImpl.class);
 
-  private final AuctionEventRepository eventRepository;
+  private final AuctionStore store;
   private final AuctionProjection projection;
   private final RulesRegistry rulesRegistry;
   private final CurrentUser currentUser;
@@ -55,7 +54,7 @@ public class BiddingServiceImpl implements BiddingService {
   private final int attempts;
 
   public BiddingServiceImpl(
-      AuctionEventRepository eventRepository,
+      AuctionStore store,
       AuctionProjection projection,
       RulesRegistry rulesRegistry,
       CurrentUser currentUser,
@@ -63,7 +62,7 @@ public class BiddingServiceImpl implements BiddingService {
       BidMapper bidMapper,
       AuctionMetrics metrics,
       @ConfigProperty(name = "rso.auctions.bid-attempts") int attempts) {
-    this.eventRepository = eventRepository;
+    this.store = store;
     this.projection = projection;
     this.rulesRegistry = rulesRegistry;
     this.currentUser = currentUser;
@@ -124,13 +123,14 @@ public class BiddingServiceImpl implements BiddingService {
 
   private BidResult place(
       String tenant, UUID auctionId, String bidderId, BigDecimal maxAmount, AuctionRules rules) {
-    Auction auction = metrics.timeReplay(tenant, () -> load(auctionId));
-    metrics.eventsReplayed(tenant, auction.version());
+    StoredAuction stored =
+        metrics.timeReplay(tenant, () -> store.find(auctionId)).orElseThrow(AuctionNotFoundException::new);
+    metrics.eventsReplayed(tenant, stored.eventsRead());
+    Auction auction = stored.auction();
     Instant now = Instant.now().truncatedTo(ChronoUnit.MILLIS);
 
     BidPlaced event = auction.bid(bidderId, maxAmount, rules, now);
-    auction.apply(event);
-    eventRepository.append(auctionId, auction.version(), event, now);
+    store.append(stored, event, now);
     projection.apply(event, auction.version(), now);
 
     boolean leading = bidderId.equals(auction.leaderId());
@@ -144,14 +144,6 @@ public class BiddingServiceImpl implements BiddingService {
         auction.bidCount(),
         bidMapper.toStatus(auction.reserve()),
         auction.endsAt());
-  }
-
-  private Auction load(UUID auctionId) {
-    List<AuctionEvent> events = eventRepository.load(auctionId);
-    if (events.isEmpty()) {
-      throw new AuctionNotFoundException();
-    }
-    return Auction.from(events);
   }
 
   /** A short random pause that grows with each attempt, so competing bids do not collide in step again. */

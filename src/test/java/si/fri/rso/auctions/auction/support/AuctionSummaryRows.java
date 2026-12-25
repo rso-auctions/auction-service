@@ -45,7 +45,7 @@ public final class AuctionSummaryRows {
       for (String tenantId : tenantIds) {
         for (String table :
             new String[] {
-              "auction_events", "open_auctions", "auction_summaries", "auction_bids", "auction_bidders"
+              "auction_events", "auction_snapshots", "open_auctions", "auction_summaries", "auction_bids", "auction_bidders"
             }) {
           statement.execute("delete from " + TenantRegistry.schemaFor(tenantId) + "." + table);
         }

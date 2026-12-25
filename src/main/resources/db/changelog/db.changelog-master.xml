@@ -10,4 +10,5 @@
     <include file="db.20261225.bidding.xml" relativeToChangelogFile="true"/>
     <include file="db.20261225.auction-end.xml" relativeToChangelogFile="true"/>
     <include file="db.20261225.auction-list.xml" relativeToChangelogFile="true"/>
+    <include file="db.20261225.auction-snapshots.xml" relativeToChangelogFile="true"/>
 </databaseChangeLog>

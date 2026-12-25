@@ -66,6 +66,8 @@ public class ProjectionRebuilder {
     // Waits for transactions that are appending, then holds back new ones; reading goes on. Without it, an event
     // appended meanwhile could be missing from the new read models. It also keeps out a second rebuild.
     entityManager.createNativeQuery("lock table auction_events in share row exclusive mode").executeUpdate();
+    // Snapshots too: after a correction in the events they would still hold the old state, and bids start from them.
+    entityManager.createNativeQuery("delete from auction_snapshots").executeUpdate();
     bids.deleteAll();
     bidders.deleteAll();
     summaries.deleteAll();

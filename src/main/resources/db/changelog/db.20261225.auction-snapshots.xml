@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<databaseChangeLog xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog
+                   https://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-latest.xsd">
+
+    <!-- The latest state of a long auction, so that a bid does not read all its events. Only a shortcut: it can be
+         deleted at any time, the events stay the source of truth. -->
+    <changeSet id="20261225-4" author="rso-auctions">
+        <createTable tableName="auction_snapshots">
+            <column name="stream_id" type="uuid">
+                <constraints nullable="false" primaryKey="true" primaryKeyName="pk_auction_snapshots"/>
+            </column>
+            <column name="version" type="int">
+                <constraints nullable="false"/>
+            </column>
+            <column name="schema_version" type="int">
+                <constraints nullable="false"/>
+            </column>
+            <column name="state" type="jsonb">
+                <constraints nullable="false"/>
+            </column>
+            <column name="created_at" type="timestamptz">
+                <constraints nullable="false"/>
+            </column>
+        </createTable>
+    </changeSet>
+</databaseChangeLog>

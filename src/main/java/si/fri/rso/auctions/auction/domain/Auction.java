@@ -59,6 +59,48 @@ public final class Auction {
     return auction;
   }
 
+  /** Rebuilds an auction from its saved state; events after it are applied by the caller. */
+  public static Auction from(AuctionSnapshot snapshot) {
+    Auction auction = new Auction();
+    auction.version = snapshot.version();
+    auction.id = snapshot.id();
+    auction.tenantId = snapshot.tenantId();
+    auction.itemId = snapshot.itemId();
+    auction.sellerId = snapshot.sellerId();
+    auction.reservePrice = snapshot.reservePrice();
+    auction.startsAt = snapshot.startsAt();
+    auction.endsAt = snapshot.endsAt();
+    auction.price = snapshot.price();
+    auction.leaderId = snapshot.leaderId();
+    auction.leaderMax = snapshot.leaderMax();
+    auction.bidCount = snapshot.bidCount();
+    auction.started = snapshot.started();
+    auction.ended = snapshot.ended();
+    auction.sold = snapshot.sold();
+    return auction;
+  }
+
+  /** The current state, to be saved. */
+  public AuctionSnapshot snapshot() {
+    return new AuctionSnapshot(
+        version,
+        id,
+        tenantId,
+        itemId,
+        sellerId,
+        reservePrice,
+        startsAt,
+        endsAt,
+        price,
+        leaderId,
+        leaderMax,
+        bidCount,
+        started,
+        ended,
+        sold);
+  }
+
+  /** Changes of this method must raise {@link AuctionSnapshot#SCHEMA_VERSION}. */
   public void apply(AuctionEvent event) {
     switch (event) {
       case AuctionScheduled e -> {

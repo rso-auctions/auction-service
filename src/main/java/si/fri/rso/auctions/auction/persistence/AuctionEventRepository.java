@@ -42,9 +42,25 @@ public class AuctionEventRepository implements PanacheRepositoryBase<AuctionEven
     return entity;
   }
 
-  /** All events of one auction, oldest first; empty if there is no such auction. */
-  public List<AuctionEvent> load(UUID streamId) {
-    return list("streamId = ?1 order by version", streamId).stream().map(this::read).toList();
+  /**
+   * Events of one auction after a version, oldest first. Only the columns needed, not entities: Hibernate would keep
+   * those, with a copy of each, until the end of the transaction.
+   */
+  public List<AuctionEvent> load(UUID streamId, int afterVersion, int limit) {
+    return getEntityManager()
+        .createQuery(
+            """
+            select e.eventId, e.type, e.schemaVersion, e.payload from AuctionEventEntity e
+            where e.streamId = :stream and e.version > :version order by e.version
+            """,
+            Object[].class)
+        .setParameter("stream", streamId)
+        .setParameter("version", afterVersion)
+        .setMaxResults(limit)
+        .getResultList()
+        .stream()
+        .map(row -> read((UUID) row[0], (String) row[1], (int) row[2], (String) row[3]))
+        .toList();
   }
 
   /** The tenant's events of all auctions after a position, in the order they were appended. */
@@ -54,8 +70,12 @@ public class AuctionEventRepository implements PanacheRepositoryBase<AuctionEven
 
   /** The event a stored row holds. A type or schema version this code does not know is an error, never skipped. */
   public AuctionEvent read(AuctionEventEntity stored) {
+    return read(stored.getEventId(), stored.getType(), stored.getSchemaVersion(), stored.getPayload());
+  }
+
+  private AuctionEvent read(UUID eventId, String typeName, int schemaVersion, String payload) {
     Class<? extends AuctionEvent> type =
-        switch (stored.getType() + " " + stored.getSchemaVersion()) {
+        switch (typeName + " " + schemaVersion) {
           case AuctionScheduled.TYPE + " 1" -> AuctionScheduled.class;
           case AuctionStarted.TYPE + " 1" -> AuctionStarted.class;
           case BidPlaced.TYPE + " 1" -> BidPlaced.class;
@@ -63,12 +83,12 @@ public class AuctionEventRepository implements PanacheRepositoryBase<AuctionEven
           default ->
               throw new IllegalStateException(
                   "Event %s has unknown type %s, schema version %d"
-                      .formatted(stored.getEventId(), stored.getType(), stored.getSchemaVersion()));
+                      .formatted(eventId, typeName, schemaVersion));
         };
     try {
-      return objectMapper.readValue(stored.getPayload(), type);
+      return objectMapper.readValue(payload, type);
     } catch (JsonProcessingException e) {
-      throw new IllegalStateException("Cannot read event " + stored.getEventId(), e);
+      throw new IllegalStateException("Cannot read event " + eventId, e);
     }
   }
 }

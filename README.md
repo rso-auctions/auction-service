@@ -126,7 +126,7 @@ so a change applies to the next bid, also in auctions that are already running.
 [`BiddingServiceImpl`](src/main/java/si/fri/rso/auctions/auction/service/impl/BiddingServiceImpl.java) does for each
 bid, in one transaction:
 
-1. load the auction's events and rebuild the `Auction` from them;
+1. rebuild the `Auction` from its latest snapshot and the events after it ([Data model](#data-model));
 2. let it decide: it refuses the bid or returns the event `BidPlaced`, with the *outcome* (price, leader, end), not
    only the bid. Reading old events therefore never applies today's increment table to yesterday's bids;
 3. append the event as the next version of the stream;
@@ -316,7 +316,7 @@ counts its own work ([`AuctionMetrics`](src/main/java/si/fri/rso/auctions/auctio
 | --- | --- |
 | `auction_bids_total` | answered bids by `outcome`: `accepted`, `too_low`, `not_active`, `own_auction`, `conflict` (lost in every attempt), `other` |
 | `auction_bid_conflicts_total` | attempts that found their version of the stream already taken; more than one is possible per bid |
-| `auction_replay_seconds`, `auction_replay_events` | time and number of events needed to rebuild the auction before a bid |
+| `auction_replay_seconds`, `auction_replay_events` | time and number of events needed to rebuild the auction before a bid, on top of its snapshot |
 | `auction_active` | running auctions |
 | `auction_events_unpublished` | events in the outbox that NATS has not confirmed; staying above 0 means that publishing does not work |
 | `auction_live_streams` | open live price streams of this replica (no `tenant`) |
@@ -331,20 +331,29 @@ which can be added up over the replicas.
 | Table | Content |
 | --- | --- |
 | `auction_events` | The source of truth (event sourcing): an append-only log, one stream per auction (`stream_id` = auction id), versions 1, 2, … without gaps. Unique `(stream_id, version)`, so two writers of one auction conflict instead of both appending. `type` and `schema_version` say how to read the JSON `payload`; `event_id` lets consumers process each event once; `position` orders the events in insert order, not commit order, so the relay to NATS (the log is also the outbox) marks what it has published (`published_at`) instead of remembering only the last position. Events: `AuctionScheduled`, `AuctionStarted`, `BidPlaced`, `AuctionEnded`. |
+| `auction_snapshots` | The state of an auction after some version, so that a bid does not read a long stream from its start. Only a shortcut: rows may be deleted at any time. |
 | `open_auctions` | Items with a scheduled or running auction (primary key `item_id`): the rule "one open auction per item" on the write side, independent of any read model. `due_at` says when `AuctionLifecycle` looks at the auction next. The row goes when the auction ends without a sale; a sold item's row stays. |
 | `auction_summaries` | Read model of auctions: item, title, status, price, number of bids, reserve state, start and end, outcome, and who leads (not shown to others). `last_event_version` is the version of the last applied event, so an event is never applied twice. |
 | `auction_bids` | Read model: the public bid history, without maximums still in play or bidder ids. |
 | `auction_bidders` | Read model: each bidder's number, maximum and last bid per auction, for `my-bids`. |
 
-The write side reads only `auction_events` and `open_auctions`, the query side only the three read models (CQRS).
+The write side reads only `auction_events`, `auction_snapshots` and `open_auctions`, the query side only the three read models (CQRS).
 `AuctionProjection` is the only code that writes the read models, in the transaction that appends the event, and it
 uses nothing but the event.
 
-**Replay.** So the read models can be deleted and built again from the log at any time:
-`POST /auction/api/v1/admin/projections/rebuild` (role `tenant-admin`) does that for one tenant
-([`ProjectionRebuilder`](src/main/java/si/fri/rso/auctions/auction/projections/ProjectionRebuilder.java)). It is
-needed after a mistake in the projection or in the data, or when a read model gets a new column whose value is in
-old events. It answers how many events it replayed.
+**Snapshots.** [`AuctionStore`](src/main/java/si/fri/rso/auctions/auction/persistence/AuctionStore.java) saves the
+auction's state after every 50 events (`rso.events.snapshot-interval`), in the transaction that appends the event.
+Reading an auction starts at the snapshot and applies the events after it. Without snapshots every bid read the whole
+stream, and an auction with about 5500 bids filled the heap (measured with the load test of the
+[`platform`](https://github.com/rso-auctions/platform#load-test) repository). A change of what an event does to the
+auction (`Auction.apply`) or of the saved fields must raise `AuctionSnapshot.SCHEMA_VERSION`: older snapshots are then
+ignored and replaced. One that cannot be read is ignored as well, with a warning in the log.
+
+**Replay.** The read models can be deleted and built again from the log at any time: `POST
+/auction/api/v1/admin/projections/rebuild` (role `tenant-admin`) does that for one tenant
+([`ProjectionRebuilder`](src/main/java/si/fri/rso/auctions/auction/projections/ProjectionRebuilder.java)). It also
+deletes the snapshots. It is needed after a mistake in the projection or in the data, or when a read model gets a new
+column whose value is in old events. It answers how many events it replayed.
 
 - One transaction: readers see the old read models until the new ones are complete, and a replay that fails changes
   nothing.
@@ -582,6 +591,8 @@ tenants:
 | `quarkus.log.category."si.fri.rso".level` | Log level of the application's own code | `INFO` (`DEBUG` in values-dev) | runtime; `logLevel` in the rules file, without a restart |
 | `quarkus.hibernate-orm.multitenant` | Multitenancy strategy | `SCHEMA` | build time |
 | `rso.nats.url` | NATS server, env `RSO_NATS_URL` | `nats://localhost:4222` (`nats://nats:4222` in the cluster, the full name `nats.rso.svc.cluster.local` from the premium namespace) | runtime |
+| `rso.events.snapshot-interval` | Events after which an auction's state is saved ([Data model](#data-model)) | `50` | runtime |
+| `rso.events.replay-batch` | Events held in memory at a time while read models are rebuilt | `500` | runtime |
 | `rso.events.relay-interval` | How often EventRelay looks for unpublished events | `1s` | runtime |
 | `rso.events.batch-size` | Events per transaction of the relay (20 × 2 s publish timeout stays inside the 60 s transaction timeout) | `20` | runtime |
 | `quarkus.http.root-path` | Path prefix of all endpoints, used by the gateway | `/auction` | build time |

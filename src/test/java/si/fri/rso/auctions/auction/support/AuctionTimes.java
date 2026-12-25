@@ -22,6 +22,8 @@ public final class AuctionTimes {
           "update tenant_avto.auction_events set payload = jsonb_set(payload, '{%s}', to_jsonb('%s'::text))"
                   .formatted(field, value)
               + " where stream_id = '%s' and payload ? '%s'".formatted(id, field));
+      // Holds the old time; the events are read again without it.
+      statement.execute("delete from tenant_avto.auction_snapshots where stream_id = '%s'".formatted(id));
     }
   }
 
