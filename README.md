@@ -66,6 +66,7 @@ curl -H 'X-Tenant-Id: avto' http://localhost:8082/auction/api/v1/auctions
 | `POST /auction/api/v1/auctions/{id}/bids` | role `bidder` | bid: `{"maxAmount": 2500.00}`; the answer says whether the bidder leads now ([Bidding](#bidding)) |
 | `GET /auction/api/v1/auctions/{id}/bids` | anyone | the latest 100 bids, newest first; bidders appear as numbers |
 | `GET /auction/api/v1/my-bids?auctionId=…` | role `bidder` | auctions the signed-in user has bid on, with their own hidden maximum and whether they lead; `auctionId` is optional |
+| `POST /auction/api/v1/admin/projections/rebuild` | role `tenant-admin` | rebuild the tenant's read models by replaying its events ([Data model](#data-model)) |
 
 ```json
 { "itemId": "…", "startingPrice": 1500.00, "reservePrice": 2000.00, "startsAt": "2026-12-20T18:00:00Z", "endsAt": "2026-12-27T18:00:00Z" }
@@ -276,6 +277,22 @@ The write side reads only `auction_events` and `open_auctions`, the query side o
 `AuctionProjection` is the only code that writes the read models, in the transaction that appends the event, and it
 uses nothing but the event.
 
+**Replay.** So the read models can be deleted and built again from the log at any time:
+`POST /auction/api/v1/admin/projections/rebuild` (role `tenant-admin`) does that for one tenant
+([`ProjectionRebuilder`](src/main/java/si/fri/rso/auctions/auction/projections/ProjectionRebuilder.java)). It is
+needed after a mistake in the projection or in the data, or when a read model gets a new column whose value is in
+old events. It answers how many events it replayed.
+
+- One transaction: readers see the old read models until the new ones are complete, and a replay that fails changes
+  nothing.
+- It locks the tenant's `auction_events` against writing, not against reading. Bids and new auctions of that tenant
+  wait until it is over. `AuctionLifecycle` and the relay to NATS go through the tenants one after another, so starts,
+  ends and published events of the others can be late by as much too.
+- It has 60 s, like the bids waiting for it. That is far more than this project's logs need; a much longer log would
+  need a rebuild into new tables that are swapped at the end.
+- A replay only writes read models. It publishes no events and applies no rules again: the outcome of each bid is in
+  its event.
+
 ## Multitenancy
 
 The same model as in [catalog-service](https://github.com/rso-auctions/catalog-service#multitenancy): each tenant
@@ -307,7 +324,7 @@ expiry with 10 s tolerance, issuer, audience; never introspection), realm roles 
 | Rule | Where | Answer |
 | --- | --- | --- |
 | Reading auctions is public, without a token or with a valid one | no annotation | `401` for an invalid or expired token, also here |
-| Scheduling needs the role `seller`, bidding and `my-bids` the role `bidder` | `@RolesAllowed` | `401` without a valid token, `403` without the role |
+| Scheduling needs the role `seller`, bidding and `my-bids` the role `bidder`, rebuilding the read models `tenant-admin` | `@RolesAllowed` | `401` without a valid token, `403` without the role |
 | A signed-in user acts only in their own tenant: the token's `tenant` claim must equal `X-Tenant-Id` | `TenantClaimFilter` | `403 TENANT_MISMATCH` |
 
 Keycloak's address: `QUARKUS_OIDC_AUTH_SERVER_URL` (Helm `config.oidc.authServerUrl`), and while Keycloak has no

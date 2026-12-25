@@ -47,6 +47,11 @@ public class AuctionEventRepository implements PanacheRepositoryBase<AuctionEven
     return list("streamId = ?1 order by version", streamId).stream().map(this::read).toList();
   }
 
+  /** The tenant's events of all auctions after a position, in the order they were appended. */
+  public List<AuctionEventEntity> after(long position, int limit) {
+    return find("position > ?1 order by position", position).page(0, limit).list();
+  }
+
   /** The event a stored row holds. A type or schema version this code does not know is an error, never skipped. */
   public AuctionEvent read(AuctionEventEntity stored) {
     Class<? extends AuctionEvent> type =
