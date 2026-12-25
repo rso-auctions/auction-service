@@ -21,6 +21,12 @@ public interface AuctionQueryService {
    */
   AuctionSummary get(UUID id);
 
+  /** Like {@link #get}, with the version of the auction's last event, which only grows. */
+  Versioned getVersioned(UUID id);
+
+  /** An auction as it was right after its event {@code version}. */
+  record Versioned(long version, AuctionSummary auction) {}
+
   /**
    * The latest bids of an auction, newest first, without anything that identifies the bidders.
    *

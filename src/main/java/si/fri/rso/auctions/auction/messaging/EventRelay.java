@@ -45,6 +45,10 @@ import si.fri.rso.auctions.auction.tenancy.TenantScope;
 public class EventRelay {
 
   private static final Logger LOG = Logger.getLogger(EventRelay.class);
+
+  /** Message header with the auction's id. */
+  public static final String AUCTION_ID_HEADER = "Rso-Auction-Id";
+
   private static final Duration PUBLISH_TIMEOUT = Duration.ofSeconds(2);
 
   /**
@@ -152,7 +156,7 @@ public class EventRelay {
     List<Object[]> rows =
         entityManager
             .createNativeQuery(
-                "select position, event_id, type, schema_version, cast(payload - "
+                "select position, event_id, type, schema_version, stream_id, cast(payload - "
                     + SECRET_FIELDS
                     + " as text) from auction_events"
                     + " where published_at is null order by position limit :limit")
@@ -171,12 +175,13 @@ public class EventRelay {
             new Headers()
                 .add("Rso-Tenant", tenant)
                 .add("Rso-Event-Type", type)
-                .add("Rso-Schema-Version", String.valueOf(row[3]));
+                .add("Rso-Schema-Version", String.valueOf(row[3]))
+                .add(AUCTION_ID_HEADER, row[4].toString());
         NatsMessage message =
             NatsMessage.builder()
                 .subject(AuctionStream.subject(tenant, type))
                 .headers(headers)
-                .data(((String) row[4]).getBytes(StandardCharsets.UTF_8))
+                .data(((String) row[5]).getBytes(StandardCharsets.UTF_8))
                 .build();
         js.publish(
             message,

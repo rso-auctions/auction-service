@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.exc.MismatchedInputException;
 import io.quarkus.hibernate.validator.runtime.jaxrs.ResteasyReactiveViolationException;
 import jakarta.validation.ConstraintViolation;
 import jakarta.ws.rs.NotFoundException;
+import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.NotSupportedException;
 import jakarta.ws.rs.WebApplicationException;
 import jakarta.ws.rs.core.HttpHeaders;
@@ -166,6 +167,9 @@ public class ApiExceptionMappers {
   }
 
   private static RestResponse<ErrorResponse> error(RestResponse.Status status, String code, String message) {
-    return RestResponse.status(status, new ErrorResponse(code, message));
+    // JSON also where the endpoint itself produces something else (the event stream of LiveAuctionResource).
+    return RestResponse.ResponseBuilder.create(status, new ErrorResponse(code, message))
+        .type(MediaType.APPLICATION_JSON_TYPE)
+        .build();
   }
 }

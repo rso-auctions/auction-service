@@ -7,8 +7,8 @@ data over gRPC and exchanges NATS JetStream events with it.
 
 > Status: sellers put approved items up for auction (catalog-service confirms the item over gRPC, with a circuit
 > breaker, retries and a fallback), bidders bid with proxy bids. Every change is an event in the log, relayed to NATS.
-> Auctions start and end on their own, and catalog-service learns whether the item was sold. Live prices (SSE) come
-> next.
+> Auctions start and end on their own, catalog-service learns whether the item was sold, and prices are pushed to
+> browsers live.
 
 ## Tech stack
 
@@ -42,7 +42,7 @@ Useful endpoints:
 
 | Endpoint | Purpose |
 | --- | --- |
-| `GET /auction/api/v1/auctions` | The tenant's auctions, a page at a time ([API](#api)) |
+| `GET /auction/api/v1/auctions` | The tenant's auctions, a page at a time ([Auctions](#auctions)) |
 | `/auction/q/health/live` | Liveness probe |
 | `/auction/q/health/ready` | Readiness probe |
 | `/auction/q/openapi` | OpenAPI document |
@@ -65,6 +65,7 @@ curl -H 'X-Tenant-Id: avto' http://localhost:8082/auction/api/v1/auctions
 | `POST /auction/api/v1/auctions` | role `seller` | put an approved item up for auction; `201` with `Location` |
 | `POST /auction/api/v1/auctions/{id}/bids` | role `bidder` | bid: `{"maxAmount": 2500.00}`; the answer says whether the bidder leads now ([Bidding](#bidding)) |
 | `GET /auction/api/v1/auctions/{id}/bids` | anyone | the latest 100 bids, newest first; bidders appear as numbers |
+| `GET /auction/api/v1/live/auctions/{id}` | anyone | the auction, then again after every visible change, as Server-Sent Events ([Live prices](#live-prices-sse)) |
 | `GET /auction/api/v1/my-bids?auctionId=…` | role `bidder` | auctions the signed-in user has bid on, with their own hidden maximum and whether they lead; `auctionId` is optional |
 | `POST /auction/api/v1/admin/projections/rebuild` | role `tenant-admin` | rebuild the tenant's read models by replaying its events ([Data model](#data-model)) |
 
@@ -148,6 +149,44 @@ longer current, and no lock is held while deciding.
 shows bidders as numbers (1 for the first bidder of the auction) and, for a bid that took the lead, the price instead
 of the maximum. The reserve is shown only as `NONE`, `NOT_MET` or `MET`. Maximums and the reserve price also never
 leave the service in events ([Events](#events-nats)).
+
+## Live prices (SSE)
+
+`GET /auction/api/v1/live/auctions/{id}` stays open and sends an event `auction` (the same JSON as
+`GET /auctions/{id}`) at once and after every visible change: price, number of bids, end, status. Server-Sent Events
+fit because the traffic goes one way; bids are normal `POST` requests. A browser's `EventSource` reads it and
+reconnects on its own after a lost connection; after an error answer (e.g. `503`) it gives up, so the web app opens a
+new one.
+
+```mermaid
+sequenceDiagram
+    participant B as Browser (watches on replica 2)
+    participant R1 as Replica 1
+    participant N as NATS
+    participant R2 as Replica 2
+    B->>R2: GET /live/auctions/{id}
+    R2-->>B: event: auction (now)
+    Note over R1: someone bids here, BidPlaced is stored
+    R1->>N: BidPlaced (relay, within 1 s)
+    N->>R2: BidPlaced
+    R2->>R2: read the auction once
+    R2-->>B: event: auction (new price)
+```
+
+[`LiveAuctions`](src/main/java/si/fri/rso/auctions/auction/live/LiveAuctions.java):
+
+- **Every replica gets every event**: a plain NATS subscription per replica, not a shared durable consumer. It exists
+  only while the replica runs.
+- **The event only says which auction changed** (header `Rso-Auction-Id`). Watchers get the public view from the read
+  model, read once per event however many of them there are.
+- **Nothing leaks.** An unchanged view is not sent again, so nobody can see that the leader raised their own maximum.
+- **A missed event is made up for.** Watched auctions are read again every 10 s (`rso.live.refresh-interval`), so
+  without NATS the price is up to 10 s late instead of stuck.
+- **Slow clients** get the latest state, not all in between. A comment every 15 s (`rso.live.heartbeat`) keeps the
+  connection alive and reveals clients that are gone.
+- The path is separate (`/live`) because the gateway ends normal requests after 15 s; this one has no limit.
+- On a rolling update a replica waits up to `quarkus.shutdown.timeout` (10 s), then closes its streams, and browsers
+  reconnect to another replica.
 
 ## Start and end of auctions
 
@@ -255,7 +294,7 @@ bounded, at most 1 GiB), one replica (one NATS server). The log in the database 
 only has to cover the time a consumer may be down. The premium copy publishes to the same stream under
 `auction.premium.…`.
 
-Messages carry the event as JSON and the headers `Rso-Tenant`, `Rso-Event-Type`, `Rso-Schema-Version`. The relay
+Messages carry the event as JSON and the headers `Rso-Tenant`, `Rso-Event-Type`, `Rso-Schema-Version`, `Rso-Auction-Id`. The relay
 leaves out the secret fields of the stored event, the reserve price and the bidders' maximums: no consumer needs them,
 and NATS has no authentication yet (platform README), so any pod could read them.
 
@@ -512,6 +551,8 @@ tenants:
 | `rso.auctions.bid-increments` | Bid increment table, `from:step` in ascending order | `0:1,100:5,1000:10,10000:50` | runtime; in the rules file, without a restart |
 | `rso.auctions.bid-attempts` | How often a bid is tried again when another one on the same auction was written first | `5` | runtime |
 | `rso.auctions.lifecycle-interval` | How often `AuctionLifecycle` looks for auctions to start or end | `1s` | runtime |
+| `rso.live.refresh-interval` | How often watched auctions are read again in case an event was missed | `10s` | runtime |
+| `rso.live.heartbeat` | How often an open stream gets a comment that keeps it alive | `15s` | runtime |
 | `rso.rules.path` | The rules file | none (only the values here); `/deployments/config/rules/rules.yaml` in the cluster and Compose | runtime |
 | `rso.rules.refresh` | How often the rules file is checked | `10s` | runtime |
 | `quarkus.log.category."si.fri.rso".level` | Log level of the application's own code | `INFO` (`DEBUG` in values-dev) | runtime; `logLevel` in the rules file, without a restart |
@@ -537,6 +578,7 @@ src/main/java/si/fri/rso/auctions/auction
 ├── service        Business logic (interfaces + impl): commands and queries
 ├── persistence    Event log, open auctions, read models: entities and repositories
 ├── projections    Events → read models
+├── live           Live prices: watched auctions, events from NATS
 ├── mappers        Entity ↔ DTO mapping
 ├── messaging      NATS JetStream: the stream AUCTIONS and the outbox relay
 ├── rules          Auction rules, feature flags and log level from the rules file, reloaded without a restart

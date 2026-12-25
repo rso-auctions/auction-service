@@ -84,9 +84,16 @@ public class AuctionQueryServiceImpl implements AuctionQueryService {
 
   @Override
   public AuctionSummary get(UUID id) {
+    return getVersioned(id).auction();
+  }
+
+  @Override
+  public Versioned getVersioned(UUID id) {
     return auctionSummaryRepository
         .findByIdOptional(id)
-        .map(summary -> auctionSummaryMapper.toDto(summary, rules()))
+        .map(
+            summary ->
+                new Versioned(summary.getLastEventVersion(), auctionSummaryMapper.toDto(summary, rules())))
         .orElseThrow(AuctionNotFoundException::new);
   }
 
