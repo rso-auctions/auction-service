@@ -5,9 +5,9 @@ bidding with proxy bids and soft close, hidden reserve prices and live prices fo
 stored as events (event sourcing) and read through separate read models (CQRS). It asks catalog-service for item
 data over gRPC and exchanges NATS JetStream events with it.
 
-> Status: sellers can put approved items up for auction; catalog-service confirms the item over gRPC, with a
-> circuit breaker, retries and a fallback. The auction is stored as its first event and in the read model the list
-> shows. Bidding, the scheduler (start and end), NATS and live prices come next.
+> Status: sellers put approved items up for auction (catalog-service confirms the item over gRPC, with a circuit
+> breaker, retries and a fallback), bidders bid with proxy bids. Every change is an event in the log, relayed to NATS.
+> The scheduler that closes auctions and live prices (SSE) come next.
 
 ## Tech stack
 
@@ -62,6 +62,9 @@ curl -H 'X-Tenant-Id: avto' http://localhost:8082/auction/api/v1/auctions
 | `GET /auction/api/v1/auctions/{id}` | anyone | one auction; `404 AUCTION_NOT_FOUND` for another tenant's or an unknown id |
 | `GET /auction/api/v1/rules` | anyone | the tenant's rules in force (durations, scheduling on or off, bid increments, version; [Configuration](#configuration)) |
 | `POST /auction/api/v1/auctions` | role `seller` | put an approved item up for auction; `201` with `Location` |
+| `POST /auction/api/v1/auctions/{id}/bids` | role `bidder` | bid: `{"maxAmount": 2500.00}`; the answer says whether the bidder leads now ([Bidding](#bidding)) |
+| `GET /auction/api/v1/auctions/{id}/bids` | anyone | the latest 100 bids, newest first; bidders appear as numbers |
+| `GET /auction/api/v1/my-bids?auctionId=…` | role `bidder` | auctions the signed-in user has bid on, with their own hidden maximum and whether they lead; `auctionId` is optional |
 
 ```json
 { "itemId": "…", "startingPrice": 1500.00, "reservePrice": 2000.00, "startsAt": "2026-12-20T18:00:00Z", "endsAt": "2026-12-27T18:00:00Z" }
@@ -95,6 +98,54 @@ second.
 
 Error responses have the body `{"code": "…", "message": "…"}` with the same codes as catalog-service where the
 meaning is the same (`VALIDATION_FAILED`, `MALFORMED_REQUEST`, `TENANT_*`, `NOT_FOUND`).
+
+## Bidding
+
+Bidding is by proxy, as on eBay: the bidder names the most they would pay, and the price rises only as far as needed
+to lead. The rules are in one class without a database or clock,
+[`Auction`](src/main/java/si/fri/rso/auctions/auction/domain/Auction.java):
+
+| Rule | Example (step 10 from 1000 up) |
+| --- | --- |
+| The first bid leads at the starting price. | start 1500, Ana bids up to 1800 → price 1500, Ana leads |
+| A lower maximum only raises the price, one step above it (never above the leader's maximum). | Bor bids up to 1700 → price 1710, Ana leads |
+| A higher maximum takes the lead, one step above the lower one. | Bor bids up to 2500 → price 1810, Bor leads |
+| Equal maximums: the earlier bid keeps the lead, at that price. | |
+| A maximum that reaches the hidden reserve lifts the price to it. | reserve 2000 → price 2000 instead of 1810, reserve `MET` |
+| The leader may raise their own maximum. The price stays, and nobody else can see it: it is not in the history, not counted and does not extend the auction. Only a raise that reaches the reserve lifts the price to it and is a visible bid. | |
+| Soft close: a visible bid in the last 2 minutes moves the end to 2 minutes after it (`softClose`). | |
+| Bids are accepted from `startsAt` until `endsAt` by the clock, whatever the status in the read model says. Sellers cannot bid on their own auctions. | |
+
+The increment table and the soft close are the tenant's rules at the moment of the bid ([Configuration](#configuration)),
+so a change applies to the next bid, also in auctions that are already running.
+
+**Event sourcing.** Nothing stores "the current state" of an auction for the write side.
+[`BiddingServiceImpl`](src/main/java/si/fri/rso/auctions/auction/service/impl/BiddingServiceImpl.java) does for each
+bid, in one transaction:
+
+1. load the auction's events and rebuild the `Auction` from them;
+2. let it decide: it refuses the bid or returns the event `BidPlaced`, with the *outcome* (price, leader, end), not
+   only the bid. Reading old events therefore never applies today's increment table to yesterday's bids;
+3. append the event as the next version of the stream;
+4. apply it to the read models ([`AuctionProjection`](src/main/java/si/fri/rso/auctions/auction/projections/AuctionProjection.java)),
+   so the bidder sees their bid on the next read.
+
+**Two bids at the same moment** both read version *n* and both try to write *n + 1*. The unique
+`(stream_id, version)` lets one through; the other starts again on the new state (optimistic concurrency), at most
+`rso.auctions.bid-attempts` times (5, with a short random pause). So no bid is ever judged against a price that is no
+longer current, and no lock is held while deciding.
+
+| Refused | Answer |
+| --- | --- |
+| below the lowest bid accepted now (`minimumNextBid` of the auction), or not above one's own maximum | `409 BID_TOO_LOW`, the message names the amount |
+| before the start or after the end | `409 AUCTION_NOT_ACTIVE` |
+| the seller's own auction | `403 OWN_AUCTION` |
+| other bids got in first every time | `409 BID_CONFLICT`; nothing was written, try again |
+
+**What stays hidden.** A maximum that is still in play is shown only to its bidder (`my-bids`). The public history
+shows bidders as numbers (1 for the first bidder of the auction) and, for a bid that took the lead, the price instead
+of the maximum. The reserve is shown only as `NONE`, `NOT_MET` or `MET`. Maximums and the reserve price also never
+leave the service in events ([Events](#events-nats)).
 
 ## catalog-service client (gRPC)
 
@@ -175,21 +226,27 @@ bounded, at most 1 GiB), one replica (one NATS server). The log in the database 
 only has to cover the time a consumer may be down. The premium copy publishes to the same stream under
 `auction.premium.…`.
 
-Messages carry the event as stored (the JSON payload) and the headers `Rso-Tenant`, `Rso-Event-Type`,
-`Rso-Schema-Version`. The payload includes the reserve price: NATS is internal only (no route from outside), but it
-has no authentication yet (platform README), so any pod could read it.
+Messages carry the event as JSON and the headers `Rso-Tenant`, `Rso-Event-Type`, `Rso-Schema-Version`. The relay
+leaves out the secret fields of the stored event, the reserve price and the bidders' maximums: no consumer needs them,
+and NATS has no authentication yet (platform README), so any pod could read them.
 
 Tests: [`EventRelayTest`](src/test/java/si/fri/rso/auctions/auction/messaging/EventRelayTest.java), against a real
 NATS with JetStream (Testcontainers): one message per event, with the tenant in the subject; a repeat after a
-"crash" is stored once; events of every tenant. The scheduler is off in tests, which call the relay directly.
+"crash" is stored once; events of every tenant; no secret amounts in the messages. The scheduler is off in tests, which call the relay directly.
 
 ## Data model
 
 | Table | Content |
 | --- | --- |
-| `auction_events` | The source of truth (event sourcing): an append-only log, one stream per auction (`stream_id` = auction id), versions 1, 2, … without gaps. Unique `(stream_id, version)`, so two writers of one auction conflict instead of both appending. `type` and `schema_version` say how to read the JSON `payload`; `event_id` lets consumers process each event once; `position` orders the events in insert order, not commit order, so the relay to NATS (the log is also the outbox) marks what it has published (`published_at`) instead of remembering only the last position. Today the only event is `AuctionScheduled`. |
+| `auction_events` | The source of truth (event sourcing): an append-only log, one stream per auction (`stream_id` = auction id), versions 1, 2, … without gaps. Unique `(stream_id, version)`, so two writers of one auction conflict instead of both appending. `type` and `schema_version` say how to read the JSON `payload`; `event_id` lets consumers process each event once; `position` orders the events in insert order, not commit order, so the relay to NATS (the log is also the outbox) marks what it has published (`published_at`) instead of remembering only the last position. Events: `AuctionScheduled`, `BidPlaced`. |
 | `open_auctions` | Items with a scheduled or running auction (primary key `item_id`): the rule "one open auction per item" on the write side, independent of any read model. The row goes when the auction ends or is cancelled. |
-| `auction_summaries` | Read model of auctions for lists: item, title, status, current price, currency, end time. Written in the same transaction as the event for now; once there are more events, a projection of the log fills it, and it can be rebuilt from the log. `last_event_version` is the aggregate version of the last applied event, so a projection skips events it has already applied. |
+| `auction_summaries` | Read model of auctions: item, title, status, price, number of bids, reserve state, start and end, and who leads (not shown to others). `last_event_version` is the version of the last applied event, so an event is never applied twice. |
+| `auction_bids` | Read model: the public bid history, without maximums still in play or bidder ids. |
+| `auction_bidders` | Read model: each bidder's number, maximum and last bid per auction, for `my-bids`. |
+
+The write side reads only `auction_events` and `open_auctions`, the query side only the three read models (CQRS).
+`AuctionProjection` is the only code that writes the read models, in the transaction that appends the event, and it
+uses nothing but the event.
 
 ## Multitenancy
 
@@ -222,7 +279,7 @@ expiry with 10 s tolerance, issuer, audience; never introspection), realm roles 
 | Rule | Where | Answer |
 | --- | --- | --- |
 | Reading auctions is public, without a token or with a valid one | no annotation | `401` for an invalid or expired token, also here |
-| Scheduling needs the role `seller` | `@RolesAllowed(Roles.SELLER)` | `401` without a valid token, `403` without the role |
+| Scheduling needs the role `seller`, bidding and `my-bids` the role `bidder` | `@RolesAllowed` | `401` without a valid token, `403` without the role |
 | A signed-in user acts only in their own tenant: the token's `tenant` claim must equal `X-Tenant-Id` | `TenantClaimFilter` | `403 TENANT_MISMATCH` |
 
 Keycloak's address: `QUARKUS_OIDC_AUTH_SERVER_URL` (Helm `config.oidc.authServerUrl`), and while Keycloak has no
@@ -356,7 +413,7 @@ Build-time properties are fixed when the image is built; changing them needs a n
 
 **Rules that change while the service runs.** Some decisions should be changeable by an operator at once and per
 tenant: how long auctions may last, whether sellers may schedule auctions at all (a feature flag, e.g. to pause a
-tenant), the bid increment table, and how much the application logs. They are in a YAML file that
+tenant), the bid increment table, the soft close, and how much the application logs. They are in a YAML file that
 [`RulesRegistry`](src/main/java/si/fri/rso/auctions/auction/rules/RulesRegistry.java) reads at startup and then
 every `rso.rules.refresh` (10 s):
 
@@ -364,6 +421,7 @@ every `rso.rules.refresh` (10 s):
 logLevel: DEBUG              # level of si.fri.rso: ERROR, WARN, INFO or DEBUG
 defaults:                    # every tenant
   maxDuration: 14d
+  softClose: 2m              # a bid in the last 2 minutes moves the end to 2 minutes after it; 0s: off
   bidIncrements: [{from: 0, step: 1}, {from: 100, step: 5}, {from: 1000, step: 10}]
 tenants:
   tech:                      # only this tenant, on top of defaults
@@ -404,8 +462,10 @@ tenants:
 | `rso.auctions.currency` | Currency of all prices | `EUR` | runtime |
 | `rso.auctions.min-duration`, `rso.auctions.max-duration` | Shortest and longest auction | `1h`, `14d` | runtime; per tenant in the rules file, without a restart |
 | `rso.auctions.max-start-delay` | How far ahead an auction may start | `30d` | runtime; per tenant in the rules file, without a restart |
+| `rso.auctions.soft-close` | A bid this close to the end moves the end to this long after the bid; `0s` turns it off | `2m` | runtime; per tenant in the rules file (`softClose`), without a restart |
 | `rso.auctions.scheduling-enabled` | Feature flag: sellers may schedule auctions | `true` | runtime; per tenant in the rules file (`scheduling`), without a restart |
-| `rso.auctions.bid-increments` | Bid increment table, `from:step` in ascending order (for bidding) | `0:1,100:5,1000:10,10000:50` | runtime; in the rules file, without a restart |
+| `rso.auctions.bid-increments` | Bid increment table, `from:step` in ascending order | `0:1,100:5,1000:10,10000:50` | runtime; in the rules file, without a restart |
+| `rso.auctions.bid-attempts` | How often a bid is tried again when another one on the same auction was written first | `5` | runtime |
 | `rso.rules.path` | The rules file | none (only the values here); `/deployments/config/rules/rules.yaml` in the cluster and Compose | runtime |
 | `rso.rules.refresh` | How often the rules file is checked | `10s` | runtime |
 | `quarkus.log.category."si.fri.rso".level` | Log level of the application's own code | `INFO` (`DEBUG` in values-dev) | runtime; `logLevel` in the rules file, without a restart |
@@ -423,11 +483,13 @@ src/main/java/si/fri/rso/auctions/auction
 ├── api            REST resources and SSE (inbound adapters), OpenAPI specs in api/specs
 ├── clients        Clients of other services (outbound adapters): clients/catalog, gRPC
 ├── lib/dto        API data transfer objects
+├── domain         The auction and its bidding rules (aggregate), without any framework
 ├── events         Auction events (what is stored in auction_events)
 ├── exceptions     Domain exceptions; exceptions/mappers turns them into error responses
 ├── security       Roles, the signed-in user, the tenant-claim check
 ├── service        Business logic (interfaces + impl): commands and queries
-├── persistence    Event log, open auctions, read model: entities and repositories
+├── persistence    Event log, open auctions, read models: entities and repositories
+├── projections    Events → read models
 ├── mappers        Entity ↔ DTO mapping
 ├── messaging      NATS JetStream: the stream AUCTIONS and the outbox relay
 ├── rules          Auction rules, feature flags and log level from the rules file, reloaded without a restart

@@ -14,11 +14,15 @@ import org.jboss.resteasy.reactive.RestResponse;
 import org.jboss.resteasy.reactive.server.ServerExceptionMapper;
 import si.fri.rso.auctions.auction.clients.catalog.CatalogItemNotFoundException;
 import si.fri.rso.auctions.auction.clients.catalog.CatalogUnavailableException;
+import si.fri.rso.auctions.auction.exceptions.AuctionNotActiveException;
 import si.fri.rso.auctions.auction.exceptions.AuctionNotFoundException;
+import si.fri.rso.auctions.auction.exceptions.BidConflictException;
+import si.fri.rso.auctions.auction.exceptions.BidTooLowException;
 import si.fri.rso.auctions.auction.exceptions.InvalidAuctionException;
 import si.fri.rso.auctions.auction.exceptions.ItemAlreadyInAuctionException;
 import si.fri.rso.auctions.auction.exceptions.ItemNotApprovedException;
 import si.fri.rso.auctions.auction.exceptions.NotItemOwnerException;
+import si.fri.rso.auctions.auction.exceptions.OwnAuctionException;
 import si.fri.rso.auctions.auction.exceptions.SchedulingDisabledException;
 import si.fri.rso.auctions.auction.lib.dto.ErrorResponse;
 
@@ -59,6 +63,26 @@ public class ApiExceptionMappers {
   @ServerExceptionMapper
   public RestResponse<ErrorResponse> invalidAuction(InvalidAuctionException e) {
     return error(RestResponse.Status.BAD_REQUEST, "VALIDATION_FAILED", e.getMessage());
+  }
+
+  @ServerExceptionMapper
+  public RestResponse<ErrorResponse> auctionNotActive(AuctionNotActiveException e) {
+    return error(RestResponse.Status.CONFLICT, "AUCTION_NOT_ACTIVE", e.getMessage());
+  }
+
+  @ServerExceptionMapper
+  public RestResponse<ErrorResponse> ownAuction(OwnAuctionException e) {
+    return error(RestResponse.Status.FORBIDDEN, "OWN_AUCTION", e.getMessage());
+  }
+
+  @ServerExceptionMapper
+  public RestResponse<ErrorResponse> bidTooLow(BidTooLowException e) {
+    return error(RestResponse.Status.CONFLICT, "BID_TOO_LOW", e.getMessage());
+  }
+
+  @ServerExceptionMapper
+  public RestResponse<ErrorResponse> bidConflict(BidConflictException e) {
+    return error(RestResponse.Status.CONFLICT, "BID_CONFLICT", e.getMessage());
   }
 
   /**

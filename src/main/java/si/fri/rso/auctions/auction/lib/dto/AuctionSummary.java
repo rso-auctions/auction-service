@@ -12,9 +12,17 @@ public record AuctionSummary(
         UUID itemId,
     @Schema(required = true, examples = "Volkswagen Golf 1.6 TDI, 2014") String title,
     @Schema(required = true) AuctionStatus status,
-    @Schema(required = true, description = "Highest bid, or the starting price without bids", examples = "4500.00")
+    @Schema(required = true, description = "Price the leader pays now, or the starting price without bids", examples = "4500.00")
         BigDecimal currentPrice,
+    @Schema(
+            description = "Lowest bid accepted now, by the tenant's increment table; empty once the auction is over",
+            examples = "4510.00")
+        BigDecimal minimumNextBid,
     @Schema(required = true, description = "ISO 4217 code", pattern = "^[A-Z]{3}$", examples = "EUR")
         String currency,
+    @Schema(required = true, description = "Number of bids", examples = "7") int bidCount,
+    @Schema(required = true, description = "Whether there is a hidden reserve price and the highest bid reaches it")
+        ReserveStatus reserve,
+    @Schema(required = true, examples = "2026-12-20T18:00:00Z") Instant startsAt,
     @Schema(required = true, description = "Planned end; soft close may extend it", examples = "2026-12-24T18:00:00Z")
         Instant endsAt) {}

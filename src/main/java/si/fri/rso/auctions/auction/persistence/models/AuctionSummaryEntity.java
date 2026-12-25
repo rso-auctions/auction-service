@@ -9,10 +9,11 @@ import jakarta.persistence.Table;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.UUID;
+import si.fri.rso.auctions.auction.domain.ReserveState;
 
 /**
- * Read model (CQRS query side) of one auction, for lists. It is not the source of truth: projections will rebuild
- * it from the auction events, so its id is the auction's id, never generated here. Exactly one projection writes a
+ * Read model (CQRS query side) of one auction, for lists. It is not the source of truth: AuctionProjection
+ * builds it from the auction events, so its id is the auction's id, never generated here. Only that projection writes a
  * row, so there is no optimistic-locking version; {@code lastEventVersion} instead records the aggregate version of
  * the last applied event, which lets the projection skip events it has already applied.
  */
@@ -40,8 +41,23 @@ public class AuctionSummaryEntity {
   @Column(name = "currency", nullable = false, length = 3)
   private String currency;
 
+  @Column(name = "starts_at", nullable = false)
+  private Instant startsAt;
+
   @Column(name = "ends_at", nullable = false)
   private Instant endsAt;
+
+  /** Bids everyone can see. */
+  @Column(name = "bid_count", nullable = false)
+  private int bidCount;
+
+  @Enumerated(EnumType.STRING)
+  @Column(name = "reserve", nullable = false, length = 8)
+  private ReserveState reserve;
+
+  /** Keycloak id of the leading bidder, or {@code null} without bids. Not shown to others. */
+  @Column(name = "leader_id", length = 64)
+  private String leaderId;
 
   @Column(name = "last_event_version", nullable = false)
   private long lastEventVersion;
@@ -98,12 +114,44 @@ public class AuctionSummaryEntity {
     this.currency = currency;
   }
 
+  public Instant getStartsAt() {
+    return startsAt;
+  }
+
+  public void setStartsAt(Instant startsAt) {
+    this.startsAt = startsAt;
+  }
+
   public Instant getEndsAt() {
     return endsAt;
   }
 
   public void setEndsAt(Instant endsAt) {
     this.endsAt = endsAt;
+  }
+
+  public int getBidCount() {
+    return bidCount;
+  }
+
+  public void setBidCount(int bidCount) {
+    this.bidCount = bidCount;
+  }
+
+  public ReserveState getReserve() {
+    return reserve;
+  }
+
+  public void setReserve(ReserveState reserve) {
+    this.reserve = reserve;
+  }
+
+  public String getLeaderId() {
+    return leaderId;
+  }
+
+  public void setLeaderId(String leaderId) {
+    this.leaderId = leaderId;
   }
 
   public long getLastEventVersion() {

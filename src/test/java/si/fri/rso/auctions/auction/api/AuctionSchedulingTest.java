@@ -63,13 +63,6 @@ class AuctionSchedulingTest {
   void deleteAuctions() throws SQLException {
     RulesFiles.remove(rules);
     AuctionSummaryRows.deleteAll(dataSource, "avto", "tech");
-    try (Connection connection = dataSource.getConnection();
-        Statement statement = connection.createStatement()) {
-      for (String tenant : new String[] {"avto", "tech"}) {
-        statement.execute("delete from " + TenantRegistry.schemaFor(tenant) + ".auction_events");
-        statement.execute("delete from " + TenantRegistry.schemaFor(tenant) + ".open_auctions");
-      }
-    }
   }
 
   private static RequestSpecification as(String tenant, TestTokens token) {

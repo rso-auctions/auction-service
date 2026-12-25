@@ -83,12 +83,19 @@ public class RulesRegistry {
       @ConfigProperty(name = "rso.auctions.min-duration") Duration minDuration,
       @ConfigProperty(name = "rso.auctions.max-duration") Duration maxDuration,
       @ConfigProperty(name = "rso.auctions.max-start-delay") Duration maxStartDelay,
+      @ConfigProperty(name = "rso.auctions.soft-close") Duration softClose,
       @ConfigProperty(name = "rso.auctions.scheduling-enabled") boolean schedulingEnabled,
       @ConfigProperty(name = "rso.auctions.bid-increments") List<String> bidIncrements) {
     this.tenants = tenants;
     this.path = path;
     this.base =
-        new AuctionRules(minDuration, maxDuration, maxStartDelay, schedulingEnabled, parseIncrements(bidIncrements))
+        new AuctionRules(
+                minDuration,
+                maxDuration,
+                maxStartDelay,
+                softClose,
+                schedulingEnabled,
+                parseIncrements(bidIncrements))
             .validated();
     this.configuredLevel = appLogger.getLevel();
     this.current = snapshot(BUILT_IN, null);

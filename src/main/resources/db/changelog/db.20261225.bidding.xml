@@ -1,0 +1,87 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog
+                   https://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-latest.xsd">
+
+    <!--
+        Read models for bidding, all filled by AuctionProjection from the event log. leader_id (auction_summaries),
+        and the whole of auction_bidders, are not for everyone: they tell a bidder where they stand. auction_bids is
+        the public history: bidders appear as numbers, and no row holds a maximum that is still in play.
+    -->
+    <changeSet id="20261225-1" author="rso-auctions">
+        <addColumn tableName="auction_summaries">
+            <column name="starts_at" type="timestamp with time zone"/>
+            <column name="bid_count" type="integer" defaultValueNumeric="0">
+                <constraints nullable="false"/>
+            </column>
+            <column name="reserve" type="varchar(8)" defaultValue="NONE">
+                <constraints nullable="false"/>
+            </column>
+            <column name="leader_id" type="varchar(64)"/>
+        </addColumn>
+        <!-- Rows written before this change: the facts are in the auction's first event. -->
+        <sql>
+            update auction_summaries s
+               set starts_at = (e.payload ->> 'startsAt')::timestamptz,
+                   reserve = case when e.payload ->> 'reservePrice' is null then 'NONE' else 'NOT_MET' end
+              from auction_events e
+             where e.stream_id = s.id and e.version = 1;
+            update auction_summaries set starts_at = least(updated_at, ends_at) where starts_at is null;
+            alter table auction_summaries alter column starts_at set not null;
+            -- For a pod of the previous version that still schedules auctions during a rolling update.
+            alter table auction_summaries alter column starts_at set default now();
+            alter table auction_summaries add constraint ck_auction_summaries_reserve
+                check (reserve in ('NONE', 'NOT_MET', 'MET'));
+        </sql>
+
+        <createTable tableName="auction_bids">
+            <column name="auction_id" type="uuid">
+                <constraints nullable="false" primaryKey="true" primaryKeyName="pk_auction_bids"/>
+            </column>
+            <!-- Version of the BidPlaced event in the auction's stream; also the order of the bids. -->
+            <column name="version" type="integer">
+                <constraints nullable="false" primaryKey="true" primaryKeyName="pk_auction_bids"/>
+            </column>
+            <column name="bidder_number" type="integer">
+                <constraints nullable="false"/>
+            </column>
+            <column name="amount" type="numeric(12,2)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="price" type="numeric(12,2)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="took_lead" type="boolean">
+                <constraints nullable="false"/>
+            </column>
+            <column name="placed_at" type="timestamp with time zone">
+                <constraints nullable="false"/>
+            </column>
+        </createTable>
+
+        <createTable tableName="auction_bidders">
+            <column name="auction_id" type="uuid">
+                <constraints nullable="false" primaryKey="true" primaryKeyName="pk_auction_bidders"/>
+            </column>
+            <column name="bidder_id" type="varchar(64)">
+                <constraints nullable="false" primaryKey="true" primaryKeyName="pk_auction_bidders"/>
+            </column>
+            <column name="bidder_number" type="integer">
+                <constraints nullable="false"/>
+            </column>
+            <column name="max_amount" type="numeric(12,2)">
+                <constraints nullable="false"/>
+            </column>
+            <column name="last_bid_at" type="timestamp with time zone">
+                <constraints nullable="false"/>
+            </column>
+        </createTable>
+        <addUniqueConstraint tableName="auction_bidders" columnNames="auction_id, bidder_number"
+                             constraintName="ux_auction_bidders_number"/>
+        <createIndex tableName="auction_bidders" indexName="ix_auction_bidders_bidder_last_bid">
+            <column name="bidder_id"/>
+            <column name="last_bid_at" descending="true"/>
+        </createIndex>
+    </changeSet>
+</databaseChangeLog>

@@ -8,6 +8,7 @@ import java.util.List;
 
 /**
  * The rules one tenant's auctions follow right now: how long an auction may last, how far ahead it may be scheduled,
+ * how late a bid extends it (soft close; 0 turns that off),
  * whether sellers may schedule at all (a feature flag the operator can turn off), and the bid increment table (used
  * by bidding). Immutable; {@link RulesRegistry} swaps the whole set when the rules file changes.
  */
@@ -15,6 +16,7 @@ public record AuctionRules(
     Duration minDuration,
     Duration maxDuration,
     Duration maxStartDelay,
+    Duration softClose,
     boolean schedulingEnabled,
     List<BidIncrement> bidIncrements) {
 
@@ -25,8 +27,8 @@ public record AuctionRules(
 
   /** Throws {@link IllegalArgumentException} naming the first rule that makes no sense. */
   AuctionRules validated() {
-    if (minDuration == null || maxDuration == null || maxStartDelay == null) {
-      throw new IllegalArgumentException("minDuration, maxDuration and maxStartDelay need a value");
+    if (minDuration == null || maxDuration == null || maxStartDelay == null || softClose == null) {
+      throw new IllegalArgumentException("minDuration, maxDuration, maxStartDelay and softClose need a value");
     }
     for (BidIncrement increment : bidIncrements) {
       if (increment == null || increment.from() == null || increment.step() == null) {
@@ -42,6 +44,9 @@ public record AuctionRules(
     if (maxStartDelay.isNegative()) {
       throw new IllegalArgumentException("maxStartDelay must not be negative");
     }
+    if (softClose.isNegative() || softClose.compareTo(minDuration) > 0) {
+      throw new IllegalArgumentException("softClose must be between 0 and minDuration");
+    }
     if (bidIncrements.isEmpty() || bidIncrements.getFirst().from().signum() != 0) {
       throw new IllegalArgumentException("bidIncrements must start at from: 0");
     }
@@ -56,6 +61,11 @@ public record AuctionRules(
       previous = increment.from();
     }
     return this;
+  }
+
+  /** The lowest bid that is accepted now: the starting price for the first bid, then one step above the price. */
+  public BigDecimal minimumBid(BigDecimal currentPrice, int bidCount) {
+    return bidCount == 0 ? currentPrice : currentPrice.add(stepFor(currentPrice));
   }
 
   /** The smallest step above {@code currentPrice}: the step of the last band that starts at or below it. */

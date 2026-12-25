@@ -8,6 +8,8 @@ import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 import si.fri.rso.auctions.auction.events.AuctionEvent;
+import si.fri.rso.auctions.auction.events.AuctionScheduled;
+import si.fri.rso.auctions.auction.events.BidPlaced;
 import si.fri.rso.auctions.auction.persistence.models.AuctionEventEntity;
 
 /** The event log of auctions: appends events, reads streams. */
@@ -22,7 +24,7 @@ public class AuctionEventRepository implements PanacheRepositoryBase<AuctionEven
 
   /**
    * Appends an event to the stream at the given version. A version that is already taken (another writer appended
-   * first) fails on the unique (stream_id, version) when the transaction flushes.
+   * first) fails here on the unique {@link Constraints#EVENT_VERSION}.
    */
   public AuctionEventEntity append(UUID streamId, int version, AuctionEvent event, Instant occurredAt) {
     String payload;
@@ -34,12 +36,30 @@ public class AuctionEventRepository implements PanacheRepositoryBase<AuctionEven
     AuctionEventEntity entity =
         new AuctionEventEntity(
             UUID.randomUUID(), streamId, version, event.type(), event.schemaVersion(), payload, occurredAt);
-    persist(entity);
+    persistAndFlush(entity);
     return entity;
   }
 
-  /** All events of one auction, oldest first. */
-  public List<AuctionEventEntity> stream(UUID streamId) {
-    return list("streamId = ?1 order by version", streamId);
+  /** All events of one auction, oldest first; empty if there is no such auction. */
+  public List<AuctionEvent> load(UUID streamId) {
+    return list("streamId = ?1 order by version", streamId).stream().map(this::read).toList();
+  }
+
+  /** The event a stored row holds. A type or schema version this code does not know is an error, never skipped. */
+  public AuctionEvent read(AuctionEventEntity stored) {
+    Class<? extends AuctionEvent> type =
+        switch (stored.getType() + " " + stored.getSchemaVersion()) {
+          case AuctionScheduled.TYPE + " 1" -> AuctionScheduled.class;
+          case BidPlaced.TYPE + " 1" -> BidPlaced.class;
+          default ->
+              throw new IllegalStateException(
+                  "Event %s has unknown type %s, schema version %d"
+                      .formatted(stored.getEventId(), stored.getType(), stored.getSchemaVersion()));
+        };
+    try {
+      return objectMapper.readValue(stored.getPayload(), type);
+    } catch (JsonProcessingException e) {
+      throw new IllegalStateException("Cannot read event " + stored.getEventId(), e);
+    }
   }
 }

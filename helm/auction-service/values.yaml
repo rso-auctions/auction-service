@@ -46,8 +46,8 @@ config:
   appLogLevel: INFO
 
 # The rules file (rules-configmap.yaml, read by RulesRegistry): changeable without a restart. Keys: logLevel
-# (ERROR, WARN, INFO, DEBUG for si.fri.rso), defaults and tenants.<id> with minDuration, maxDuration, maxStartDelay
-# (90m, 1h, 14d), scheduling (true/false) and bidIncrements ([{from, step}], from 0 up). Missing keys keep the values
+# (ERROR, WARN, INFO, DEBUG for si.fri.rso), defaults and tenants.<id> with minDuration, maxDuration, maxStartDelay,
+# softClose (90m, 1h, 14d), scheduling (true/false) and bidIncrements ([{from, step}], from 0 up). Missing keys keep the values
 # of application.properties. Example:
 #   rules:
 #     tenants:

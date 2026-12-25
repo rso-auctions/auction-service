@@ -258,6 +258,10 @@
           "type": "string",
           "minLength": 1
         },
+        "softClose": {
+          "type": "string",
+          "minLength": 1
+        },
         "scheduling": {
           "type": "boolean"
         },

@@ -18,6 +18,9 @@ public record AuctionRulesView(
         Duration maxDuration,
     @Schema(description = "How far ahead an auction may start (ISO-8601)", examples = "PT720H") @JsonFormat(shape = JsonFormat.Shape.STRING)
         Duration maxStartDelay,
+    @Schema(description = "A bid this close to the end extends the auction to this long after the bid (ISO-8601)", examples = "PT2M")
+        @JsonFormat(shape = JsonFormat.Shape.STRING)
+        Duration softClose,
     @Schema(description = "Whether sellers may schedule auctions now") boolean schedulingEnabled,
     @Schema(description = "From a current price of from on, a bid must be at least step higher")
         List<Increment> bidIncrements,

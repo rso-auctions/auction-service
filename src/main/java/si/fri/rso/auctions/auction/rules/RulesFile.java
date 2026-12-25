@@ -11,6 +11,7 @@ import java.util.Map;
  * logLevel: DEBUG              # level of si.fri.rso (ERROR, WARN, INFO, DEBUG)
  * defaults:                    # for every tenant
  *   maxDuration: 14d
+ *   softClose: 2m              # a bid in the last 2 minutes moves the end to 2 minutes after it; 0s: off
  *   bidIncrements: [{from: 0, step: 1}, {from: 100, step: 5}]
  * tenants:
  *   tech:                      # only for this tenant, on top of defaults
@@ -25,6 +26,7 @@ public record RulesFile(String logLevel, Override defaults, Map<String, Override
       String minDuration,
       String maxDuration,
       String maxStartDelay,
+      String softClose,
       Boolean scheduling,
       List<BidIncrement> bidIncrements) {
 
@@ -33,6 +35,7 @@ public record RulesFile(String logLevel, Override defaults, Map<String, Override
           minDuration == null ? base.minDuration() : Durations.parse("minDuration", minDuration),
           maxDuration == null ? base.maxDuration() : Durations.parse("maxDuration", maxDuration),
           maxStartDelay == null ? base.maxStartDelay() : Durations.parse("maxStartDelay", maxStartDelay),
+          softClose == null ? base.softClose() : Durations.parse("softClose", softClose),
           scheduling == null ? base.schedulingEnabled() : scheduling,
           bidIncrements == null ? base.bidIncrements() : bidIncrements);
     }

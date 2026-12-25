@@ -2,8 +2,10 @@ package si.fri.rso.auctions.auction.messaging;
 
 import static io.restassured.RestAssured.given;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -85,13 +87,6 @@ class EventRelayTest {
   @AfterEach
   void deleteAuctions() throws SQLException {
     AuctionSummaryRows.deleteAll(dataSource, "avto", "tech");
-    try (Connection connection = dataSource.getConnection();
-        Statement statement = connection.createStatement()) {
-      for (String tenant : new String[] {"avto", "tech"}) {
-        statement.execute("delete from " + TenantRegistry.schemaFor(tenant) + ".auction_events");
-        statement.execute("delete from " + TenantRegistry.schemaFor(tenant) + ".open_auctions");
-      }
-    }
   }
 
   @Test
@@ -112,6 +107,31 @@ class EventRelayTest {
     assertEquals(eventId("tech", auctionId), message.getHeaders().getFirst("Nats-Msg-Id"));
     assertNotNull(publishedAt("tech", auctionId));
     assertEquals(0, relay.publishPending());
+  }
+
+  @Test
+  void keepsReservePriceAndMaximumsInsideTheService() throws Exception {
+    String auctionId = schedule("avto", UUID.randomUUID());
+    given()
+        .header(TenantRequestFilter.TENANT_HEADER, "avto")
+        .auth()
+        .oauth2(TestTokens.user().subject("ana").roles(Roles.BIDDER).sign())
+        .contentType(ContentType.JSON)
+        .body(Map.of("maxAmount", 98765))
+        .post("/api/v1/auctions/" + auctionId + "/bids")
+        .then()
+        .statusCode(200);
+
+    assertEquals(2, relay.publishPending());
+
+    JetStreamManagement jsm = nats.get().jetStreamManagement();
+    JsonNode scheduled = json.readTree(jsm.getLastMessage(AuctionStream.NAME, "auction.avto.AuctionScheduled").getData());
+    assertEquals(auctionId, scheduled.path("auctionId").asText());
+    assertFalse(scheduled.has("reservePrice"));
+    JsonNode bid = json.readTree(jsm.getLastMessage(AuctionStream.NAME, "auction.avto.BidPlaced").getData());
+    assertTrue(bid.has("price"));
+    assertFalse(bid.has("maxAmount"));
+    assertFalse(bid.toString().contains("98765"), bid.toString());
   }
 
   @Test

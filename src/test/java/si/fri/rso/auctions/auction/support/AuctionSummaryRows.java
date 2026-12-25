@@ -10,7 +10,7 @@ import java.time.ZoneOffset;
 import java.util.UUID;
 import si.fri.rso.auctions.auction.tenancy.TenantRegistry;
 
-/** Writes read-model rows straight into a tenant schema, as the projections will later. Test use only. */
+/** Writes read-model rows straight into a tenant schema, where otherwise only AuctionProjection writes. Test use only. */
 public final class AuctionSummaryRows {
 
   private AuctionSummaryRows() {}
@@ -23,8 +23,8 @@ public final class AuctionSummaryRows {
         "insert into "
             + TenantRegistry.schemaFor(tenantId)
             + ".auction_summaries"
-            + " (id, item_id, title, status, current_price, currency, ends_at, last_event_version, updated_at)"
-            + " values (?, ?, ?, ?, 4500.50, 'EUR', ?, 1, now())";
+            + " (id, item_id, title, status, current_price, currency, starts_at, ends_at, last_event_version, updated_at)"
+            + " values (?, ?, ?, ?, 4500.50, 'EUR', now() - interval '1 day', ?, 1, now())";
     try (Connection connection = dataSource.getConnection();
         PreparedStatement statement = connection.prepareStatement(sql)) {
       statement.setObject(1, id);
@@ -38,12 +38,17 @@ public final class AuctionSummaryRows {
     return id;
   }
 
-  /** Empties the read model of every given tenant. */
+  /** Deletes all auctions of every given tenant: events and read models. */
   public static void deleteAll(AgroalDataSource dataSource, String... tenantIds) throws SQLException {
     try (Connection connection = dataSource.getConnection();
         Statement statement = connection.createStatement()) {
       for (String tenantId : tenantIds) {
-        statement.execute("delete from " + TenantRegistry.schemaFor(tenantId) + ".auction_summaries");
+        for (String table :
+            new String[] {
+              "auction_events", "open_auctions", "auction_summaries", "auction_bids", "auction_bidders"
+            }) {
+          statement.execute("delete from " + TenantRegistry.schemaFor(tenantId) + "." + table);
+        }
       }
     }
   }

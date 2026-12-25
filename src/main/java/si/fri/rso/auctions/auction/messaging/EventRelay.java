@@ -32,7 +32,8 @@ import si.fri.rso.auctions.auction.tenancy.TenantScope;
  *       one replica at a time publishes a tenant's events, in order, so the events of one auction never overtake
  *       each other; another replica skips the tenant until the next tick;
  *   <li>reads the oldest events without published_at;
- *   <li>publishes each one and waits for JetStream's acknowledgement, with the event id as Nats-Msg-Id;
+ *   <li>publishes each one, without its secret fields, and waits for JetStream's acknowledgement, with the event
+ *       id as Nats-Msg-Id;
  *   <li>sets published_at for those that were acknowledged, in the same transaction.
  * </ol>
  *
@@ -45,6 +46,12 @@ public class EventRelay {
 
   private static final Logger LOG = Logger.getLogger(EventRelay.class);
   private static final Duration PUBLISH_TIMEOUT = Duration.ofSeconds(2);
+
+  /**
+   * Fields of the stored events that never leave this service: no consumer needs a bidder's maximum or the reserve
+   * price, and every pod that can reach NATS could read them there.
+   */
+  private static final String SECRET_FIELDS = "array['maxAmount', 'reservePrice']";
 
   private final NatsConnection nats;
   private final TenantRegistry tenants;
@@ -145,7 +152,9 @@ public class EventRelay {
     List<Object[]> rows =
         entityManager
             .createNativeQuery(
-                "select position, event_id, type, schema_version, cast(payload as text) from auction_events"
+                "select position, event_id, type, schema_version, cast(payload - "
+                    + SECRET_FIELDS
+                    + " as text) from auction_events"
                     + " where published_at is null order by position limit :limit")
             .setParameter("limit", batchSize)
             .getResultList();

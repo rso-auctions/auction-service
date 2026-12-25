@@ -7,7 +7,6 @@ import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.UUID;
 import org.eclipse.microprofile.config.inject.ConfigProperty;
-import org.hibernate.exception.ConstraintViolationException;
 import org.jboss.logging.Logger;
 import si.fri.rso.auctions.auction.clients.catalog.CatalogClient;
 import si.fri.rso.auctions.auction.clients.catalog.CatalogItem;
@@ -23,10 +22,11 @@ import si.fri.rso.auctions.auction.lib.dto.AuctionSummary;
 import si.fri.rso.auctions.auction.mappers.AuctionSummaryMapper;
 import si.fri.rso.auctions.auction.persistence.AuctionEventRepository;
 import si.fri.rso.auctions.auction.persistence.AuctionSummaryRepository;
+import si.fri.rso.auctions.auction.persistence.Constraints;
 import si.fri.rso.auctions.auction.persistence.OpenAuctionRepository;
 import si.fri.rso.auctions.auction.persistence.models.AuctionSummaryEntity;
-import si.fri.rso.auctions.auction.persistence.models.AuctionSummaryStatus;
 import si.fri.rso.auctions.auction.persistence.models.OpenAuctionEntity;
+import si.fri.rso.auctions.auction.projections.AuctionProjection;
 import si.fri.rso.auctions.auction.rules.AuctionRules;
 import si.fri.rso.auctions.auction.rules.RulesRegistry;
 import si.fri.rso.auctions.auction.security.CurrentUser;
@@ -39,10 +39,10 @@ import si.fri.rso.auctions.auction.tenancy.TenantContext;
  * <p>Scheduling asks catalog-service first and writes afterwards, in a transaction of its own: the gRPC call, with
  * its retries, never holds a database connection. Nothing is reserved in the catalog. The rule "one open auction per
  * item" is kept here, by the primary key of open_auctions, and catalog-service learns of the auction from its
- * AuctionScheduled event (relayed to NATS in a later step).
+ * AuctionScheduled event, relayed to NATS.
  *
- * <p>The new event, the open-auction row and the read model's row are written in one transaction, so they never
- * disagree. Once there are more events (bids, end), the read model will be updated by a projection of the log.
+ * <p>The new event, the open-auction row and the read model's row (AuctionProjection) are written in one transaction,
+ * so they never disagree.
  */
 @ApplicationScoped
 public class AuctionCommandServiceImpl implements AuctionCommandService {
@@ -52,9 +52,6 @@ public class AuctionCommandServiceImpl implements AuctionCommandService {
   private static final Duration START_TOLERANCE = Duration.ofMinutes(5);
   /** Slack on the shortest duration, for an end the client computed as "now + 1 h" before the request travelled. */
   private static final Duration DURATION_SLACK = Duration.ofMinutes(1);
-  /** The primary key that keeps one open auction per item. */
-  private static final String OPEN_AUCTION_KEY = "open_auctions_pkey";
-
   private final CatalogClient catalogClient;
   private final CurrentUser currentUser;
   private final TenantContext tenantContext;
@@ -62,6 +59,7 @@ public class AuctionCommandServiceImpl implements AuctionCommandService {
   private final OpenAuctionRepository openAuctionRepository;
   private final AuctionSummaryRepository summaryRepository;
   private final AuctionSummaryMapper summaryMapper;
+  private final AuctionProjection projection;
   private final RulesRegistry rulesRegistry;
   private final String currency;
 
@@ -73,6 +71,7 @@ public class AuctionCommandServiceImpl implements AuctionCommandService {
       OpenAuctionRepository openAuctionRepository,
       AuctionSummaryRepository summaryRepository,
       AuctionSummaryMapper summaryMapper,
+      AuctionProjection projection,
       RulesRegistry rulesRegistry,
       @ConfigProperty(name = "rso.auctions.currency") String currency) {
     this.catalogClient = catalogClient;
@@ -82,6 +81,7 @@ public class AuctionCommandServiceImpl implements AuctionCommandService {
     this.openAuctionRepository = openAuctionRepository;
     this.summaryRepository = summaryRepository;
     this.summaryMapper = summaryMapper;
+    this.projection = projection;
     this.rulesRegistry = rulesRegistry;
     this.currency = currency;
   }
@@ -130,9 +130,9 @@ public class AuctionCommandServiceImpl implements AuctionCommandService {
             startsAt,
             endsAt);
     try {
-      return QuarkusTransaction.requiringNew().call(() -> write(event, now));
+      return QuarkusTransaction.requiringNew().call(() -> write(event, rules, now));
     } catch (RuntimeException e) {
-      if (isOpenAuctionConflict(e)) {
+      if (Constraints.isUniqueViolation(e, Constraints.OPEN_AUCTION_PER_ITEM)) {
         // Another request scheduled this item between the check in write() and the insert.
         throw new ItemAlreadyInAuctionException();
       }
@@ -140,28 +140,18 @@ public class AuctionCommandServiceImpl implements AuctionCommandService {
     }
   }
 
-  private AuctionSummary write(AuctionScheduled event, Instant now) {
+  private AuctionSummary write(AuctionScheduled event, AuctionRules rules, Instant now) {
     if (openAuctionRepository.findById(event.itemId()) != null) {
       throw new ItemAlreadyInAuctionException();
     }
-    openAuctionRepository.persist(new OpenAuctionEntity(event.itemId(), event.auctionId(), now));
+    // Flushed at once: a concurrent auction of the same item fails here, where schedule() can tell it apart.
+    openAuctionRepository.persistAndFlush(new OpenAuctionEntity(event.itemId(), event.auctionId(), now));
     eventRepository.append(event.auctionId(), 1, event, now);
+    projection.apply(event, 1, now);
 
-    AuctionSummaryEntity summary = new AuctionSummaryEntity();
-    summary.setId(event.auctionId());
-    summary.setItemId(event.itemId());
-    summary.setTitle(event.title());
-    summary.setStatus(event.startsAt().isAfter(now) ? AuctionSummaryStatus.SCHEDULED : AuctionSummaryStatus.ACTIVE);
-    summary.setCurrentPrice(event.startingPrice());
-    summary.setCurrency(event.currency());
-    summary.setEndsAt(event.endsAt());
-    summary.setLastEventVersion(1);
-    summary.setUpdatedAt(now);
-    summaryRepository.persist(summary);
-    // Constraint violations surface here, inside the transaction, where schedule() can tell them apart.
-    summaryRepository.flush();
+    AuctionSummaryEntity summary = summaryRepository.findById(event.auctionId());
     LOG.infof("Auction %s scheduled for item %s (%s)", event.auctionId(), event.itemId(), summary.getStatus());
-    return summaryMapper.toDto(summary);
+    return summaryMapper.toDto(summary, rules);
   }
 
   private static Instant startOf(AuctionCreateRequest request, Instant now) {
@@ -211,17 +201,5 @@ public class AuctionCommandServiceImpl implements AuctionCommandService {
 
   private static String plural(long n, String unit) {
     return n + " " + unit + (n == 1 ? "" : "s");
-  }
-
-  /** Only the key of open_auctions means "already in auction"; any other violation is a bug and stays a 500. */
-  private static boolean isOpenAuctionConflict(Throwable e) {
-    for (Throwable t = e; t != null; t = t.getCause()) {
-      if (t instanceof ConstraintViolationException violation) {
-        return "23505".equals(violation.getSQLState())
-            && violation.getConstraintName() != null
-            && violation.getConstraintName().contains(OPEN_AUCTION_KEY);
-      }
-    }
-    return false;
   }
 }

@@ -32,6 +32,7 @@ public class RulesResource implements RulesApiSpec {
         rules.minDuration(),
         rules.maxDuration(),
         rules.maxStartDelay(),
+        rules.softClose(),
         rules.schedulingEnabled(),
         rules.bidIncrements().stream()
             .map(i -> new AuctionRulesView.Increment(i.from(), i.step()))

@@ -7,4 +7,5 @@
     <include file="db.20261201.create-auction-summaries.xml" relativeToChangelogFile="true"/>
     <include file="db.20261216.auction-events.xml" relativeToChangelogFile="true"/>
     <include file="db.20261217.event-relay.xml" relativeToChangelogFile="true"/>
+    <include file="db.20261225.bidding.xml" relativeToChangelogFile="true"/>
 </databaseChangeLog>

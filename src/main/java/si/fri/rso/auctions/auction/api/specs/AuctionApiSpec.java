@@ -23,6 +23,9 @@ import org.jboss.resteasy.reactive.RestResponse;
 import si.fri.rso.auctions.auction.api.specs.common.TenantApiResponses;
 import si.fri.rso.auctions.auction.lib.dto.AuctionCreateRequest;
 import si.fri.rso.auctions.auction.lib.dto.AuctionSummary;
+import si.fri.rso.auctions.auction.lib.dto.BidRequest;
+import si.fri.rso.auctions.auction.lib.dto.BidResult;
+import si.fri.rso.auctions.auction.lib.dto.BidView;
 import si.fri.rso.auctions.auction.lib.dto.ErrorResponse;
 
 /** API spec for auctions. */
@@ -110,4 +113,65 @@ public interface AuctionApiSpec {
   @POST
   @Consumes(MediaType.APPLICATION_JSON)
   RestResponse<AuctionSummary> schedule(@NotNull @Valid AuctionCreateRequest request);
+
+  @Operation(
+      summary = "List the bids of an auction",
+      description =
+          "The public bid history, newest first (at most 100). Bidders appear as numbers, and hidden maximums that"
+              + " are still in play are not shown.")
+  @TenantApiResponses
+  @APIResponse(
+      responseCode = "200",
+      description = "The latest bids",
+      content =
+          @Content(
+              mediaType = MediaType.APPLICATION_JSON,
+              schema = @Schema(type = SchemaType.ARRAY, implementation = BidView.class)))
+  @APIResponse(
+      responseCode = "404",
+      description = "No such auction in this tenant (AUCTION_NOT_FOUND)",
+      content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
+  @GET
+  @Path("/{id}/bids")
+  List<BidView> getBids(@PathParam("id") UUID id);
+
+  @Operation(
+      summary = "Bid on an auction",
+      description =
+          "Places a proxy bid: the signed-in user names the most they would pay, and the price rises only as far as"
+              + " needed to beat the others by one increment. The leader can raise their own maximum without raising"
+              + " the price (unless it reaches the reserve). A bid in the last minutes extends the auction (soft close). The answer says whether the"
+              + " bidder leads now. Role bidder.")
+  @SecurityRequirement(name = BEARER)
+  @APIResponse(
+      responseCode = "200",
+      description = "The bid was accepted",
+      content =
+          @Content(mediaType = MediaType.APPLICATION_JSON, schema = @Schema(implementation = BidResult.class)))
+  @APIResponse(
+      responseCode = "400",
+      description =
+          "Invalid or malformed body (VALIDATION_FAILED, MALFORMED_REQUEST), or missing or unknown tenant"
+              + " (TENANT_MISSING, TENANT_UNKNOWN)",
+      content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
+  @APIResponse(responseCode = "401", description = "No valid access token")
+  @APIResponse(
+      responseCode = "403",
+      description = "Role bidder missing, another tenant (TENANT_MISMATCH), or the user's own auction (OWN_AUCTION)",
+      content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
+  @APIResponse(
+      responseCode = "404",
+      description = "No such auction in this tenant (AUCTION_NOT_FOUND)",
+      content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
+  @APIResponse(
+      responseCode = "409",
+      description =
+          "The auction has not started or is over (AUCTION_NOT_ACTIVE), the bid is below the lowest one accepted now"
+              + " or not above the leader's own maximum (BID_TOO_LOW), or other bids kept getting in first"
+              + " (BID_CONFLICT, try again)",
+      content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
+  @POST
+  @Path("/{id}/bids")
+  @Consumes(MediaType.APPLICATION_JSON)
+  BidResult bid(@PathParam("id") UUID id, @NotNull @Valid BidRequest request);
 }
