@@ -4,8 +4,10 @@ import jakarta.enterprise.context.ApplicationScoped;
 import java.time.Instant;
 import java.util.UUID;
 import si.fri.rso.auctions.auction.domain.ReserveState;
+import si.fri.rso.auctions.auction.events.AuctionEnded;
 import si.fri.rso.auctions.auction.events.AuctionEvent;
 import si.fri.rso.auctions.auction.events.AuctionScheduled;
+import si.fri.rso.auctions.auction.events.AuctionStarted;
 import si.fri.rso.auctions.auction.events.BidPlaced;
 import si.fri.rso.auctions.auction.persistence.AuctionBidRepository;
 import si.fri.rso.auctions.auction.persistence.AuctionBidderRepository;
@@ -49,7 +51,12 @@ public class AuctionProjection {
     }
     switch (event) {
       case AuctionScheduled e -> summary = scheduled(e, occurredAt);
+      case AuctionStarted e -> summary.setStatus(AuctionSummaryStatus.ACTIVE);
       case BidPlaced e -> bidPlaced(summary, e, version, occurredAt);
+      case AuctionEnded e -> {
+        summary.setStatus(AuctionSummaryStatus.ENDED);
+        summary.setOutcome(e.outcome());
+      }
     }
     summary.setLastEventVersion(version);
     summary.setUpdatedAt(Instant.now());

@@ -7,8 +7,10 @@ import jakarta.enterprise.context.ApplicationScoped;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
+import si.fri.rso.auctions.auction.events.AuctionEnded;
 import si.fri.rso.auctions.auction.events.AuctionEvent;
 import si.fri.rso.auctions.auction.events.AuctionScheduled;
+import si.fri.rso.auctions.auction.events.AuctionStarted;
 import si.fri.rso.auctions.auction.events.BidPlaced;
 import si.fri.rso.auctions.auction.persistence.models.AuctionEventEntity;
 
@@ -50,7 +52,9 @@ public class AuctionEventRepository implements PanacheRepositoryBase<AuctionEven
     Class<? extends AuctionEvent> type =
         switch (stored.getType() + " " + stored.getSchemaVersion()) {
           case AuctionScheduled.TYPE + " 1" -> AuctionScheduled.class;
+          case AuctionStarted.TYPE + " 1" -> AuctionStarted.class;
           case BidPlaced.TYPE + " 1" -> BidPlaced.class;
+          case AuctionEnded.TYPE + " 1" -> AuctionEnded.class;
           default ->
               throw new IllegalStateException(
                   "Event %s has unknown type %s, schema version %d"

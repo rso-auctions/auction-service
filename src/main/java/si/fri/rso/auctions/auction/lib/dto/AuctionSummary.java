@@ -12,6 +12,7 @@ public record AuctionSummary(
         UUID itemId,
     @Schema(required = true, examples = "Volkswagen Golf 1.6 TDI, 2014") String title,
     @Schema(required = true) AuctionStatus status,
+    @Schema(description = "How it ended; empty unless ENDED") AuctionOutcome outcome,
     @Schema(required = true, description = "Price the leader pays now, or the starting price without bids", examples = "4500.00")
         BigDecimal currentPrice,
     @Schema(

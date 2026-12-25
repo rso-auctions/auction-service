@@ -141,11 +141,13 @@ public class AuctionCommandServiceImpl implements AuctionCommandService {
   }
 
   private AuctionSummary write(AuctionScheduled event, AuctionRules rules, Instant now) {
-    if (openAuctionRepository.findById(event.itemId()) != null) {
-      throw new ItemAlreadyInAuctionException();
+    OpenAuctionEntity open = openAuctionRepository.findById(event.itemId());
+    if (open != null) {
+      // Sold: catalog-service still said APPROVED only because the AuctionEnded event has not reached it yet.
+      throw open.isSold() ? new ItemNotApprovedException() : new ItemAlreadyInAuctionException();
     }
     // Flushed at once: a concurrent auction of the same item fails here, where schedule() can tell it apart.
-    openAuctionRepository.persistAndFlush(new OpenAuctionEntity(event.itemId(), event.auctionId(), now));
+    openAuctionRepository.persistAndFlush(new OpenAuctionEntity(event.itemId(), event.auctionId(), now, event.startsAt()));
     eventRepository.append(event.auctionId(), 1, event, now);
     projection.apply(event, 1, now);
 

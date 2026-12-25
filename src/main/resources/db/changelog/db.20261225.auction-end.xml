@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog
+                   https://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-latest.xsd">
+
+    <!--
+        due_at: when AuctionLifecycle has to look at the auction next (its start, then its end). Only a hint for
+        finding it: what happens is decided from the auction's events, so a bid that extends the auction does not
+        have to change it. Auctions from before this change are due at once, which sets the right time. Null for a
+        sold item: its row stays for good, so the item cannot be auctioned again even while catalog-service has not
+        heard of the sale yet.
+    -->
+    <changeSet id="20261225-2" author="rso-auctions">
+        <addColumn tableName="open_auctions">
+            <column name="due_at" type="timestamp with time zone" defaultValueComputed="now()"/>
+        </addColumn>
+        <createIndex tableName="open_auctions" indexName="ix_open_auctions_due_at">
+            <column name="due_at"/>
+        </createIndex>
+
+        <addColumn tableName="auction_summaries">
+            <column name="outcome" type="varchar(16)"/>
+        </addColumn>
+        <sql>
+            alter table auction_summaries add constraint ck_auction_summaries_outcome
+                check (outcome in ('SOLD', 'RESERVE_NOT_MET', 'NO_BIDS'));
+        </sql>
+    </changeSet>
+</databaseChangeLog>

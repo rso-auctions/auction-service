@@ -4,9 +4,13 @@ import java.math.BigDecimal;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
+import si.fri.rso.auctions.auction.events.AuctionEnded;
+import si.fri.rso.auctions.auction.events.AuctionEnded.Outcome;
 import si.fri.rso.auctions.auction.events.AuctionEvent;
 import si.fri.rso.auctions.auction.events.AuctionScheduled;
+import si.fri.rso.auctions.auction.events.AuctionStarted;
 import si.fri.rso.auctions.auction.events.BidPlaced;
 import si.fri.rso.auctions.auction.exceptions.AuctionNotActiveException;
 import si.fri.rso.auctions.auction.exceptions.BidTooLowException;
@@ -36,6 +40,10 @@ public final class Auction {
   private BigDecimal leaderMax;
   private int bidCount;
 
+  private boolean started;
+  private boolean ended;
+  private boolean sold;
+
   /** Number of events applied: the version of the last one. */
   private int version;
 
@@ -63,6 +71,7 @@ public final class Auction {
         endsAt = e.endsAt();
         price = e.startingPrice();
       }
+      case AuctionStarted e -> started = true;
       case BidPlaced e -> {
         price = e.price();
         leaderId = e.leaderId();
@@ -71,6 +80,10 @@ public final class Auction {
         }
         endsAt = e.endsAt();
         bidCount = e.bidCount();
+      }
+      case AuctionEnded e -> {
+        ended = true;
+        sold = e.outcome() == Outcome.SOLD;
       }
     }
     version++;
@@ -83,7 +96,7 @@ public final class Auction {
    */
   public BidPlaced bid(String bidderId, BigDecimal maxAmount, AuctionRules rules, Instant now) {
     // The clock decides, not a status set by a scheduler that may run late.
-    if (now.isBefore(startsAt) || !now.isBefore(endsAt)) {
+    if (ended || now.isBefore(startsAt) || !now.isBefore(endsAt)) {
       throw new AuctionNotActiveException();
     }
     if (bidderId.equals(sellerId)) {
@@ -133,6 +146,37 @@ public final class Auction {
         visible ? bidCount + 1 : bidCount);
   }
 
+  /** The start, if its time has come and it is not recorded yet. */
+  public Optional<AuctionStarted> start(Instant now) {
+    if (started || ended || now.isBefore(startsAt)) {
+      return Optional.empty();
+    }
+    return Optional.of(new AuctionStarted(id, tenantId, itemId, startsAt, endsAt));
+  }
+
+  /** The end with its outcome, if its time has come (after any soft-close extension) and it is not recorded yet. */
+  public Optional<AuctionEnded> end(Instant now) {
+    if (ended || now.isBefore(endsAt)) {
+      return Optional.empty();
+    }
+    Outcome outcome =
+        leaderId == null
+            ? Outcome.NO_BIDS
+            : reserve() == ReserveState.NOT_MET ? Outcome.RESERVE_NOT_MET : Outcome.SOLD;
+    boolean sold = outcome == Outcome.SOLD;
+    return Optional.of(
+        new AuctionEnded(
+            id, tenantId, itemId, outcome, sold ? leaderId : null, sold ? price : null, bidCount, endsAt));
+  }
+
+  /** When something happens next without a bid: the start, then the end; {@code null} once it is over. */
+  public Instant nextDueAt() {
+    if (ended) {
+      return null;
+    }
+    return started ? endsAt : startsAt;
+  }
+
   private Instant extendedEnd(Duration softClose, Instant now) {
     Instant earliestEnd = now.plus(softClose);
     return earliestEnd.isAfter(endsAt) ? earliestEnd : endsAt;
@@ -140,6 +184,14 @@ public final class Auction {
 
   public UUID id() {
     return id;
+  }
+
+  public boolean isEnded() {
+    return ended;
+  }
+
+  public boolean isSold() {
+    return sold;
   }
 
   public Instant endsAt() {

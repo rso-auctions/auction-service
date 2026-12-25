@@ -7,7 +7,8 @@ data over gRPC and exchanges NATS JetStream events with it.
 
 > Status: sellers put approved items up for auction (catalog-service confirms the item over gRPC, with a circuit
 > breaker, retries and a fallback), bidders bid with proxy bids. Every change is an event in the log, relayed to NATS.
-> The scheduler that closes auctions and live prices (SSE) come next.
+> Auctions start and end on their own, and catalog-service learns whether the item was sold. Live prices (SSE) come
+> next.
 
 ## Tech stack
 
@@ -147,6 +148,33 @@ shows bidders as numbers (1 for the first bidder of the auction) and, for a bid 
 of the maximum. The reserve is shown only as `NONE`, `NOT_MET` or `MET`. Maximums and the reserve price also never
 leave the service in events ([Events](#events-nats)).
 
+## Start and end of auctions
+
+[`AuctionLifecycle`](src/main/java/si/fri/rso/auctions/auction/lifecycle/AuctionLifecycle.java) runs every second
+(`rso.auctions.lifecycle-interval`), for every tenant:
+
+1. it reads from `open_auctions` which auctions are due (`due_at`: the start, then the planned end);
+2. per auction, in a transaction of its own, it locks the row (`for update skip locked`: another replica skips it and
+   takes other auctions), rebuilds the `Auction` from its events and asks *it* whether the time has come;
+3. it appends `AuctionStarted` or `AuctionEnded`, updates the read models, and removes an unsold auction from
+   `open_auctions`, so its item can be auctioned again. The row of a sold item stays, without `due_at`: the item
+   cannot be sold twice, even if NATS is down and catalog-service still thinks it is approved
+   (`409 ITEM_NOT_APPROVED`).
+
+`due_at` is only a hint for finding the auction. A late bid that extends the auction does not touch it: the lifecycle
+looks, sees that the end has moved, and comes back at the new end. Bids do not depend on the lifecycle either: they
+follow the clock, so if it runs late, nobody can bid after the end, and the result does not change. A bid and the end
+written at the same moment compete for the next version of the stream like two bids do.
+
+| Outcome in `AuctionEnded` (and `outcome` in the API) | When | catalog-service |
+| --- | --- | --- |
+| `SOLD`, with `winnerId` and `finalPrice` | there is a leader and the reserve (if any) is met | item `SOLD` |
+| `RESERVE_NOT_MET` | bids, but none reached the reserve | item `APPROVED` again |
+| `NO_BIDS` | nobody bid | item `APPROVED` again |
+
+An auction that fails (logged as an error) does not hold up the others and is tried again in the next run. Cancelling
+an auction is not implemented; the status `CANCELLED` is reserved for it.
+
 ## catalog-service client (gRPC)
 
 `CatalogClient` calls `rso.auctions.catalog.v1.CatalogService.GetItemForAuction` (contract in
@@ -193,7 +221,7 @@ server.
 ## Events (NATS)
 
 Every stored event is published to NATS JetStream, stream `AUCTIONS`, subject `auction.<tenant>.<type>`; catalog-service
-consumes `AuctionScheduled` to mark the item `IN_AUCTION`.
+consumes `AuctionScheduled` (the item goes `IN_AUCTION`) and `AuctionEnded` (`SOLD`, or `APPROVED` again).
 
 **Transactional outbox: the event log is the outbox.** An event is written in the same transaction as the change it
 describes, so it is never lost and never published for a change that was rolled back. Publishing waits neither for
@@ -238,9 +266,9 @@ NATS with JetStream (Testcontainers): one message per event, with the tenant in 
 
 | Table | Content |
 | --- | --- |
-| `auction_events` | The source of truth (event sourcing): an append-only log, one stream per auction (`stream_id` = auction id), versions 1, 2, … without gaps. Unique `(stream_id, version)`, so two writers of one auction conflict instead of both appending. `type` and `schema_version` say how to read the JSON `payload`; `event_id` lets consumers process each event once; `position` orders the events in insert order, not commit order, so the relay to NATS (the log is also the outbox) marks what it has published (`published_at`) instead of remembering only the last position. Events: `AuctionScheduled`, `BidPlaced`. |
-| `open_auctions` | Items with a scheduled or running auction (primary key `item_id`): the rule "one open auction per item" on the write side, independent of any read model. The row goes when the auction ends or is cancelled. |
-| `auction_summaries` | Read model of auctions: item, title, status, price, number of bids, reserve state, start and end, and who leads (not shown to others). `last_event_version` is the version of the last applied event, so an event is never applied twice. |
+| `auction_events` | The source of truth (event sourcing): an append-only log, one stream per auction (`stream_id` = auction id), versions 1, 2, … without gaps. Unique `(stream_id, version)`, so two writers of one auction conflict instead of both appending. `type` and `schema_version` say how to read the JSON `payload`; `event_id` lets consumers process each event once; `position` orders the events in insert order, not commit order, so the relay to NATS (the log is also the outbox) marks what it has published (`published_at`) instead of remembering only the last position. Events: `AuctionScheduled`, `AuctionStarted`, `BidPlaced`, `AuctionEnded`. |
+| `open_auctions` | Items with a scheduled or running auction (primary key `item_id`): the rule "one open auction per item" on the write side, independent of any read model. `due_at` says when `AuctionLifecycle` looks at the auction next. The row goes when the auction ends without a sale; a sold item's row stays. |
+| `auction_summaries` | Read model of auctions: item, title, status, price, number of bids, reserve state, start and end, outcome, and who leads (not shown to others). `last_event_version` is the version of the last applied event, so an event is never applied twice. |
 | `auction_bids` | Read model: the public bid history, without maximums still in play or bidder ids. |
 | `auction_bidders` | Read model: each bidder's number, maximum and last bid per auction, for `my-bids`. |
 
@@ -466,6 +494,7 @@ tenants:
 | `rso.auctions.scheduling-enabled` | Feature flag: sellers may schedule auctions | `true` | runtime; per tenant in the rules file (`scheduling`), without a restart |
 | `rso.auctions.bid-increments` | Bid increment table, `from:step` in ascending order | `0:1,100:5,1000:10,10000:50` | runtime; in the rules file, without a restart |
 | `rso.auctions.bid-attempts` | How often a bid is tried again when another one on the same auction was written first | `5` | runtime |
+| `rso.auctions.lifecycle-interval` | How often `AuctionLifecycle` looks for auctions to start or end | `1s` | runtime |
 | `rso.rules.path` | The rules file | none (only the values here); `/deployments/config/rules/rules.yaml` in the cluster and Compose | runtime |
 | `rso.rules.refresh` | How often the rules file is checked | `10s` | runtime |
 | `quarkus.log.category."si.fri.rso".level` | Log level of the application's own code | `INFO` (`DEBUG` in values-dev) | runtime; `logLevel` in the rules file, without a restart |
@@ -482,6 +511,7 @@ tenants:
 src/main/java/si/fri/rso/auctions/auction
 ├── api            REST resources and SSE (inbound adapters), OpenAPI specs in api/specs
 ├── clients        Clients of other services (outbound adapters): clients/catalog, gRPC
+├── lifecycle      Starts and ends auctions on time
 ├── lib/dto        API data transfer objects
 ├── domain         The auction and its bidding rules (aggregate), without any framework
 ├── events         Auction events (what is stored in auction_events)

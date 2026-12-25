@@ -10,6 +10,7 @@ import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.UUID;
 import si.fri.rso.auctions.auction.domain.ReserveState;
+import si.fri.rso.auctions.auction.events.AuctionEnded;
 
 /**
  * Read model (CQRS query side) of one auction, for lists. It is not the source of truth: AuctionProjection
@@ -46,6 +47,11 @@ public class AuctionSummaryEntity {
 
   @Column(name = "ends_at", nullable = false)
   private Instant endsAt;
+
+  /** How it ended, or {@code null} while it has not. */
+  @Enumerated(EnumType.STRING)
+  @Column(name = "outcome", length = 16)
+  private AuctionEnded.Outcome outcome;
 
   /** Bids everyone can see. */
   @Column(name = "bid_count", nullable = false)
@@ -128,6 +134,14 @@ public class AuctionSummaryEntity {
 
   public void setEndsAt(Instant endsAt) {
     this.endsAt = endsAt;
+  }
+
+  public AuctionEnded.Outcome getOutcome() {
+    return outcome;
+  }
+
+  public void setOutcome(AuctionEnded.Outcome outcome) {
+    this.outcome = outcome;
   }
 
   public int getBidCount() {

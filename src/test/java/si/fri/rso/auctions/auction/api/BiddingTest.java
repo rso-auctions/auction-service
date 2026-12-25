@@ -36,6 +36,7 @@ import si.fri.rso.auctions.auction.clients.catalog.FakeCatalog;
 import si.fri.rso.auctions.auction.rules.RulesRegistry;
 import si.fri.rso.auctions.auction.security.Roles;
 import si.fri.rso.auctions.auction.support.AuctionSummaryRows;
+import si.fri.rso.auctions.auction.support.AuctionTimes;
 import si.fri.rso.auctions.auction.support.RulesFiles;
 import si.fri.rso.auctions.auction.support.TestTokens;
 import si.fri.rso.auctions.auction.tenancy.TenantRequestFilter;
@@ -100,19 +101,6 @@ class BiddingTest {
         ResultSet rows = statement.executeQuery(sql)) {
       rows.next();
       return rows.getLong(1);
-    }
-  }
-
-  /** Moves the planned end of an auction, in its event: the aggregate reads nothing else. */
-  private void endAt(String auctionId, Instant end) throws SQLException {
-    try (Connection connection = dataSource.getConnection();
-        Statement statement = connection.createStatement()) {
-      statement.execute(
-          "update tenant_avto.auction_events set payload = jsonb_set(payload, '{endsAt}', to_jsonb('"
-              + end
-              + "'::text)) where stream_id = '"
-              + auctionId
-              + "'");
     }
   }
 
@@ -206,7 +194,7 @@ class BiddingTest {
 
     String later = schedule(100, null, Instant.now().plus(Duration.ofDays(1)));
     bid(later, "ana", 200).then().statusCode(409).body("code", is("AUCTION_NOT_ACTIVE"));
-    endAt(id, Instant.now().minusSeconds(1));
+    AuctionTimes.set(dataSource, id, "endsAt", Instant.now().minusSeconds(1));
     bid(id, "ana", 200).then().statusCode(409).body("code", is("AUCTION_NOT_ACTIVE"));
 
     assertEquals(0, query("select count(*) from tenant_avto.auction_events where type = 'BidPlaced'"));
@@ -222,7 +210,7 @@ class BiddingTest {
 
     anyone().get(AUCTIONS + "/" + id).then().body("minimumNextBid", is(150.00f));
     bid(id, "bor", 149).then().statusCode(409).body("code", is("BID_TOO_LOW"));
-    endAt(id, Instant.now().plus(Duration.ofMinutes(5)));
+    AuctionTimes.set(dataSource, id, "endsAt", Instant.now().plus(Duration.ofMinutes(5)));
     Response late = bid(id, "bor", 150);
     late.then().statusCode(200).body("currentPrice", is(200.00f));
     Instant end = Instant.parse(late.path("endsAt"));
