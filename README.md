@@ -302,6 +302,30 @@ Tests: [`EventRelayTest`](src/test/java/si/fri/rso/auctions/auction/messaging/Ev
 NATS with JetStream (Testcontainers): one message per event, with the tenant in the subject; a repeat after a
 "crash" is stored once; events of every tenant; no secret amounts in the messages. The scheduler is off in tests, which call the relay directly.
 
+## Metrics
+
+`GET /auction/q/metrics` answers in the Prometheus format. Prometheus reads it from every replica inside the cluster;
+the gateway blocks `/q/` paths from outside. Dashboards and the setup are in
+[`platform`](https://github.com/rso-auctions/platform#monitoring).
+
+Besides what Quarkus measures itself (`http_server_requests_seconds` per path, JVM, connection pool), the service
+counts its own work ([`AuctionMetrics`](src/main/java/si/fri/rso/auctions/auction/metrics/AuctionMetrics.java),
+[`StateMetrics`](src/main/java/si/fri/rso/auctions/auction/metrics/StateMetrics.java)), always per `tenant`:
+
+| Metric | Meaning |
+| --- | --- |
+| `auction_bids_total` | answered bids by `outcome`: `accepted`, `too_low`, `not_active`, `own_auction`, `conflict` (lost in every attempt), `other` |
+| `auction_bid_conflicts_total` | attempts that found their version of the stream already taken; more than one is possible per bid |
+| `auction_replay_seconds`, `auction_replay_events` | time and number of events needed to rebuild the auction before a bid |
+| `auction_active` | running auctions |
+| `auction_events_unpublished` | events in the outbox that NATS has not confirmed; staying above 0 means that publishing does not work |
+| `auction_live_streams` | open live price streams of this replica (no `tenant`) |
+
+`auction_active` and `auction_events_unpublished` are read from the database every 15 s by every replica, so take
+their `max`, not their `sum`. No tag holds an auction or user id: each value of a tag is a time series of its own.
+Percentiles come from histogram buckets ([`HistogramConfig`](src/main/java/si/fri/rso/auctions/auction/metrics/HistogramConfig.java)),
+which can be added up over the replicas.
+
 ## Data model
 
 | Table | Content |

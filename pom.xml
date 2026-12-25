@@ -88,6 +88,11 @@
             <groupId>io.quarkus</groupId>
             <artifactId>quarkus-grpc</artifactId>
         </dependency>
+        <!-- Metrics for Prometheus on /q/metrics. -->
+        <dependency>
+            <groupId>io.quarkus</groupId>
+            <artifactId>quarkus-micrometer-registry-prometheus</artifactId>
+        </dependency>
         <!-- Bearer tokens from Keycloak (realm rso-auctions). -->
         <dependency>
             <groupId>io.quarkus</groupId>
