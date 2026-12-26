@@ -413,8 +413,8 @@ expiry with 10 s tolerance, issuer, audience; never introspection), realm roles 
 | Scheduling needs the role `seller`, bidding and `my-bids` the role `bidder`, rebuilding the read models `tenant-admin` | `@RolesAllowed` | `401` without a valid token, `403` without the role |
 | A signed-in user acts only in their own tenant: the token's `tenant` claim must equal `X-Tenant-Id` | `TenantClaimFilter` | `403 TENANT_MISMATCH` |
 
-Keycloak's address: `QUARKUS_OIDC_AUTH_SERVER_URL` (Helm `config.oidc.authServerUrl`), and while Keycloak has no
-fixed public address the expected issuer `config.oidc.issuer` (`QUARKUS_OIDC_TOKEN_ISSUER`); dev mode uses the
+Keycloak's address: `QUARKUS_OIDC_AUTH_SERVER_URL` (Helm `config.oidc.authServerUrl`), and where Keycloak has no
+fixed public address (kind) the expected issuer `config.oidc.issuer` (`QUARKUS_OIDC_TOKEN_ISSUER`); dev mode uses the
 Keycloak of Docker Compose on `localhost:8180`. Tests sign their own tokens (`support/TestTokenKeys`,
 `support/TestTokens`, a key pair per test run); `SecurityTest` covers the rules against test-only endpoints. The
 OpenAPI document declares the bearer scheme on the operations that need it.
